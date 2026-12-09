@@ -297,6 +297,8 @@ model-api 는 정간보를 CPU 로만 돌리는데, 고정 목록에 GPU 패키�
 
 **시험용이다. 서비스 기본값은 그대로 `klassic_engines` 다.** 발표에는 검증을 마친 기존 볼륨을 쓰고, 채택은 #96 이미지 작업 때 판단한다.
 
+> #217 (2026-12-09) 로 CPU 전용이 기본값이 됐다. 엔진 볼륨 기본 이름은 `klassic_engines_cpu` 이고, 새 설치는 설치기가 CPU 전용 고정 목록으로 한다 (아래 「정간보 엔진 CPU 전용 기본값 (#217)」).
+
 | 항목 | 기존 `klassic_engines` | 새 `klassic_engines_cpu` |
 |---|---|---|
 | 볼륨 전체 | 6,077,483,140 B | **2,471,021,198 B** |
@@ -317,18 +319,21 @@ model-api 는 정간보를 CPU 로만 돌리는데, 고정 목록에 GPU 패키�
 - 모델 불러오기가 늘어난 원인은 조사하지 않았다. 시작할 때 한 번만 든다.
 - 시험하지 않은 것: 예시 밖 입력 · 전체 화면 흐름 · MP3 · PDF 내려받기 · 동시 인식 메모리 · 패키지 해시 고정 · 엔진 포함 이미지 크기.
 
-**다시 만들기** (Git Bash · `api/` 폴더) — 이미지 `klassic/klassic-engines-installer:0.1.1` 과 기존 볼륨 `klassic_engines` 가 있어야 한다. 대상 볼륨이 비어 있지 않으면 끝 코드 2 로 멈춘다. 약 1분 뒤 마지막 줄이 `DONE` 이면 정상이다.
+**다시 만들기 — 기존 GPU 포함 설치를 옮길 때 (이전용)** (Git Bash · `api/` 폴더) — 기존 볼륨 `klassic_engines` 의 내용을 복사해 CPU 전용 볼륨을 만든다. 새 PC 는 이 방법 대신 #138 설치기를 쓴다 (아래 「api 코드만으로 엔진 새로 설치」 · `구축방법.md` 4절). 지운 이미지 `klassic/klassic-engines-installer:0.1.1` 대신 설치기 이미지 `klassic/engines-installer:0.2.3` 을 쓴다 (`docker compose --profile tools build engines-installer`). 이 이미지의 ENTRYPOINT 가 `install_all.sh` 라서 `--entrypoint bash` 를 준다. 대상 볼륨이 비어 있지 않으면 끝 코드 2 로 멈춘다. 마지막 줄이 `DONE` 이면 정상이다.
 
 ```bash
 docker volume create klassic_engines_cpu
-MSYS_NO_PATHCONV=1 docker run --rm -v klassic_engines:/src:ro -v klassic_engines_cpu:/opt/gugak-engines -v "$(pwd -W)/deploy:/job:ro" klassic/klassic-engines-installer:0.1.1 bash /job/build-cpu-engines.sh
+MSYS_NO_PATHCONV=1 docker run --rm --entrypoint bash -v klassic_engines:/src:ro -v klassic_engines_cpu:/opt/gugak-engines -v "$(pwd -W)/deploy:/job:ro" klassic/engines-installer:0.2.3 /job/build-cpu-engines.sh
 ```
 
-**쓰기 · 되돌리기** — 값을 빼고 다시 실행하면 기존 볼륨으로 돌아간다. 대역 구성에서는 쓰지 않는다.
+- 2026-12-08 에 같은 명령을 `klassic/engines-installer:0.2.2` 로 돌려 지금 운영 볼륨 `klassic_engines_cpu` 를 만들었다 (2,484,218,527 B · torch 2.0.1+cpu). 0.2.3 은 설치기 Dockerfile 이 같아 그대로 쓸 수 있다고 본다 (추정 — 코드로 판단했고 0.2.3 으로는 돌려 보지 않았다).
+- 이 스크립트는 정간보 폴더에 설치기 완료 표식(`INSTALL_MANIFEST.json`) 대신 `INSTALL_INFO` 를 남긴다. model-api 는 완료 표식을 보지 않아 그대로 뜬다.
+
+**쓰기 · 되돌리기** — #217 부터 값을 빼면 `klassic_engines_cpu` 를 쓴다. 옛 GPU 포함 볼륨으로 돌아가려면 이름을 준다. `api/.env` 에 `ENGINES_VOLUME_NAME` 이 있으면 그 값이 쓰인다. 대역 구성에서는 쓰지 않는다.
 
 ```bash
-ENGINES_VOLUME_NAME=klassic_engines_cpu docker compose up -d model-api
 docker compose up -d model-api
+ENGINES_VOLUME_NAME=klassic_engines docker compose up -d model-api
 ```
 
 ### 서버 PC 전체 흐름 시험 계획 (시간이 남을 때)
@@ -409,6 +414,7 @@ Audiveris는 이 설치기에 포함하지 않는다 (#102).
 ### 빈 시험 볼륨에서 먼저 확인
 
 **운영 볼륨 이름을 쓰지 않는다. 설치기는 볼륨 이름 미지정과 `klassic_engines` 지정을 거부한다.**
+#217 이후 운영 기본 이름 `klassic_engines_cpu` 는 설치기가 거부하지 않는다. 이 볼륨이 이미 있는 PC 에서 시험할 때는 다른 이름을 쓴다.
 
 아래는 `api/`에서 Git Bash 또는 Linux 셸로 실행한다. Docker Compose와 인터넷 연결이 필요하고,
 `api/.env.example` 형식으로 작성한 로컬 `.env`가 있어야 한다. 음원은 Git LFS로 실제 파일을 받는다.
@@ -437,6 +443,7 @@ unset ENGINES_VOLUME_NAME
 ```
 
 새 PC의 정식 설치도 같은 순서이며, 검증 후 사용할 **빈** 엔진 볼륨 이름을 명시한다.
+#217 이후 새 PC 는 기본 이름 `klassic_engines_cpu` 로 설치하면 설치가 끝난 뒤 그대로 쓴다 (`구축방법.md` 4절).
 기존 설치를 새 버전으로 덮어쓰거나 자동 교체하는 명령은 아니다. 컨테이너 내부 엔진 경로는 기본
 `/opt/gugak-engines`를 유지한다. 정간보 Python도 볼륨의 `.uv-python`에 설치하므로,
 설치할 때와 실행할 때 이 마운트 경로가 같아야 한다. 설치 결과 `homr/`, `jeongganbo/`는
@@ -460,10 +467,14 @@ unset ENGINES_VOLUME_NAME
 
 ### 시간 · 디스크 기준
 
-2026-11-03 로컬 Docker Desktop/Linux amd64에서 빈 볼륨 설치는 **약 8분 31초**였다
-(이미지 빌드 제외, 네트워크 속도에 따라 달라짐). 설치 후 볼륨은 **6,001,166,154바이트, 약 5.59GiB**였다.
-기존에 검증된 의존성을 재현하므로 정간보는 CPU로 실행해도 CUDA 관련 패키지가 포함된다.
-CPU 전용 경량화는 별도 검증 대상이며 이 설치기에서 임의로 바꾸지 않았다.
+#217 부터 정간보는 CPU 전용 고정 목록으로 설치한다. 2026-12-09 노트북(TUF_FX505DT) Docker Desktop/Linux amd64에서
+빈 볼륨 설치는 **278초(약 4분 38초)**였다 (이미지 빌드 제외, homr 포함 전체, 그중 정간보 단계 198초, 네트워크 속도에 따라 달라짐).
+설치 후 볼륨은 **2,441,720,810바이트, 약 2.27GiB**였다 (homr 506MB · jeongganbo 1,864MB · `.uv-python` 67MB).
+
+이전 기준 (#138, GPU 포함 목록): 2026-11-03 로컬 Docker Desktop/Linux amd64에서 빈 볼륨 설치는 약 8분 31초,
+설치 후 볼륨은 6,001,166,154바이트(약 5.59GiB)였다. 그때는 기존에 검증된 의존성을 그대로 재현해 정간보를 CPU로 실행해도
+CUDA 관련 패키지(`nvidia-*` · `triton`)가 들어 있었다. CPU 전용 목록은 #217 에서 검증한 뒤 바꿨다.
+
 설치 중에는 이미지·다운로드 캐시 공간도 필요하다. 최종 볼륨 크기만큼만 남겨 두면 부족할 수 있으므로
 작업 전 최소 20GB의 여유 공간을 권장한다 (설치 중 최대 디스크 사용량은 별도 미측정).
 
@@ -471,17 +482,55 @@ CPU 전용 경량화는 별도 검증 대상이며 이 설치기에서 임의로
 정간보 PDF 2쪽(약 89초)이 모두 `route=recognize`, `fallback=false`로 완료됐다
 (로컬 환경의 접수부터 결과 생성까지, 서버 성능 보장값 아님).
 브라우저에서도 로그인 → 예시 선택 → 실제 결과 악보 표시 → 재생 시간 증가를 확인했다.
-설치기 재실행은 기존 설치를 유지했고, 아래 회귀 시험 7개도 통과했다. 실제 서버 볼륨은 변경하지 않았다.
+설치기 재실행은 기존 설치를 유지했고, 회귀 시험 7개(당시 수)도 통과했다. 실제 서버 볼륨은 변경하지 않았다.
 
 설치기의 손상 다운로드·링크 파일·부분 설치·잠금 변경 회귀 시험은 `api/`에서 실행한다.
-시험 컨테이너는 실제 엔진 볼륨이나 네트워크에 연결하지 않는다.
+시험 컨테이너는 실제 엔진 볼륨이나 네트워크에 연결하지 않는다. #217 부터 11개다 (CPU 전용 목록 검사 `CpuLockTest` 4개 추가).
 
 ```bash
 docker run --rm --network none --read-only --tmpfs /tmp \
   -v "$(pwd)/services/model-api/installer/tests:/tests:ro" \
-  --entrypoint python klassic/engines-installer:0.2.2 \
+  --entrypoint python klassic/engines-installer:0.2.3 \
   -B -m unittest discover -s /tests -v
 ```
+
+## 정간보 엔진 CPU 전용 기본값 (#217)
+
+구조에서의 위치: #138 설치기의 정간보 고정 목록(`services/model-api/installer/locks/jeongganbo/requirements.lock.txt`) → 외부 엔진 볼륨 → model-api 가 읽기 전용으로 붙인다.
+model-api 코드는 바꾸지 않았다. 이미지는 `klassic/model-api:0.2.3` 그대로다.
+
+**바뀐 것**
+- 고정 목록에서 `nvidia-*` 11개 · `triton` 을 뺐다. torch · torchvision 은 공식 CPU 빌드(`download.pytorch.org/whl/cpu`, 2.0.1+cpu · 0.15.2+cpu)의 주소와 SHA-256 으로 고정했다. `--require-hashes` 는 그대로다. `cmake` · `lit` 는 시험한 구성 그대로 남겼다.
+- 설치기는 `uv pip check` 뒤에 `torch.version.cuda is None` 과 nvidia · triton 배포판이 없는지 검사한다. 걸리면 완료 표식을 남기지 않고 멈춘다.
+- `installer/locks/sources.json` 의 `jeongganbo.variant` 가 `cpu` 다. 설치기는 이 값을 `INSTALL_MANIFEST.json` 에 남긴다.
+- 설치기 이미지 `klassic/engines-installer:0.2.3`. 엔진 볼륨 기본 이름 `klassic_engines` → `klassic_engines_cpu` (`services/model-api/compose.yaml`).
+- 설치기는 여전히 이름 미지정과 `klassic_engines` 를 거부한다. `klassic_engines_cpu` 는 거부하지 않는다.
+- 설치기 회귀 시험 11개 (`CpuLockTest` 4개 추가).
+
+**시험 결과 (2026-12-09, 노트북 TUF_FX505DT · Docker Desktop, 사용자 지시로 Claude 가 실행)**
+
+| 확인 | 결과 |
+|---|---|
+| 회귀 시험 | `engines-installer:0.2.3` 에서 11개 통과. 옛 0.2.2 이미지(GPU 목록)로 같은 시험을 돌리면 `CpuLockTest` 가 실패한다 (failures=1 · errors=2) — 검사가 실제로 잡는다 |
+| 빈 볼륨 설치 | 시험 볼륨 `klassic_engines_cpu_t217` 에 설치기만으로 278초 (이미지 빌드 제외, homr 포함 전체, 정간보 단계 198초) |
+| 볼륨 크기 | 2,441,720,810 B (약 2.27GiB) — homr 506MB · jeongganbo 1,864MB · `.uv-python` 67MB. GPU 포함 설치는 6,001,166,154 B (11-03) |
+| 설치 검사 | `uv pip check` 통과 (101 패키지) · torch 2.0.1+cpu · CPU 전용 검사 통과 · `INSTALL_MANIFEST.json` 에 `variant: cpu` |
+| 결과 비교 | model-api 0.2.3 의 정간보 어댑터에 같은 그림을 넣고 볼륨만 바꿨다. `ok_jeongganbo.png` · `F18_empty_jeonggan_grid.png` · 타령 PDF 2쪽(200dpi), 4쪽 모두 `klassic_engines` 와 결과 종류(outcome) · 신뢰도 · 음표 수 · MusicXML 해시(무작위 ID · 시각 제외)가 같다 |
+| 쪽당 시간 | 비슷하다 — 13.0/13.1초 · 10.9/10.5초 · 8.2/9.2초 (`klassic_engines` / t217) |
+| 모델 불러오기 | 9.9초 → 13.7초 (약 +4초, 시작할 때 한 번) |
+| 운영 서비스에 붙이기 | 실제 서비스 `klassic-api` 의 model-api 만 `ENGINES_VOLUME_NAME` 을 바꿔 다시 띄웠다. t217 · `klassic_engines`(되돌리기) · `klassic_engines_cpu`(12-08 `build-cpu-engines.sh` 로 만든 지금 운영 볼륨) 셋 다 healthy · 읽기 전용 마운트 · `/v1/omr/jeongganbo` · `/v1/omr/staff` 200 · `fallback=false` (정간보 약 19~22초, 오선보 약 30~33초) |
+
+**되돌리기** (Git Bash · `api/` 폴더) — 기존 볼륨은 지우지 않는다. GPU 포함 옛 설치로 돌아가려면 model-api 만 다시 만든다. model-api 가 Healthy 면 정상이다.
+
+```bash
+ENGINES_VOLUME_NAME=klassic_engines docker compose up -d --wait model-api
+```
+
+- 계속 쓰려면 `api/.env` 의 `ENGINES_VOLUME_NAME` 을 `klassic_engines` 로 적는다.
+- model-api 는 `INSTALL_MANIFEST.json` 을 검사하지 않는다 (읽는 곳은 설치기와 `deploy/backup.sh` 뿐). 그래서 완료 표식이 다른 옛 볼륨으로 되돌려도 뜬다.
+
+**남은 것**
+- 정간보 Python 3.8.20 은 지원이 끝난(EOL) 판이다. 고정 커밋 · torch 2.0.1 과 맞춰 이번 범위에서는 그대로 두었다. 올리는 일은 다음 과제다.
 
 ## proto_type 없는 새 환경 시험 (#144, 2026-11-04)
 
@@ -617,7 +666,7 @@ API_PUBLIC_PORT=9623 API_ADMIN_PORT=26221 docker compose -p klassic-api-restore 
 
 ### 엔진 볼륨 백업 · 복원 (#141)
 
-엔진 볼륨은 프로젝트 밖의 외부 볼륨이라 이름으로 고른다 (`-E`, 기본 `klassic_engines`). 백업은 볼륨을 **읽기 전용**으로만 연다.
+엔진 볼륨은 프로젝트 밖의 외부 볼륨이라 이름으로 고른다 (`-E`, 기본 `klassic_engines_cpu` — #217. 옛 GPU 포함 볼륨은 `-E klassic_engines`). 백업은 볼륨을 **읽기 전용**으로만 연다.
 
 **백업** (서버 PC · Git Bash · `api/` 폴더) — 끝에 `완료:` 가 나오고, 그 위에 `엔진: 파일 <수> · 링크 <수>` 가 보이면 정상이다.
 
@@ -625,7 +674,7 @@ API_PUBLIC_PORT=9623 API_ADMIN_PORT=26221 docker compose -p klassic-api-restore 
 bash deploy/backup.sh -e
 ```
 
-**엔진만 복원** — 실제 서비스(`klassic-api`)의 엔진을 잃었을 때 쓴다. **새 이름**의 볼륨에만 풀고, 파일 해시 · 링크 목록이 백업과 같아야 `완료:` 가 나온다. 이미 있는 볼륨(실제 `klassic_engines` 포함)은 거부한다.
+**엔진만 복원** — 실제 서비스(`klassic-api`)의 엔진을 잃었을 때 쓴다. **새 이름**의 볼륨에만 풀고, 파일 해시 · 링크 목록이 백업과 같아야 `완료:` 가 나온다. 이미 있는 볼륨(실제 `klassic_engines_cpu` · `klassic_engines` 포함)은 거부한다.
 
 ```bash
 bash deploy/restore.sh -i /d/klassic-backup/<시각> -E klassic_engines_restored
@@ -645,7 +694,7 @@ ENGINES_VOLUME_NAME=klassic_engines_restored docker compose up -d --wait model-a
 
 | 증상 | 근거 | 조치 |
 |---|---|---|
-| `docker compose up -d` 가 바로 `external volume "klassic_engines" not found` 로 끝난다 (끝 코드 1) | model-api 의 `engines` 볼륨이 `external: true` 라 Compose 가 새로 만들지 않는다. **컨테이너 · 네트워크를 하나도 만들지 않고** 멈춘다 | ① 엔진 백업이 있으면 「엔진만 복원」 → `ENGINES_VOLUME_NAME` 로 붙인다 ② 없으면 #138 설치기로 새 볼륨에 설치 |
+| `docker compose up -d` 가 바로 `external volume "klassic_engines_cpu" not found` 로 끝난다 (#217 전 기본값이면 `klassic_engines`) (끝 코드 1) | model-api 의 `engines` 볼륨이 `external: true` 라 Compose 가 새로 만들지 않는다. **컨테이너 · 네트워크를 하나도 만들지 않고** 멈춘다 | ① 엔진 백업이 있으면 「엔진만 복원」 → `ENGINES_VOLUME_NAME` 로 붙인다 ② 없으면 #138 설치기로 새 볼륨에 설치 |
 
 - `docker compose config` 는 볼륨이 있는지 검사하지 않아 통과한다. 이 증상은 `up` 에서만 보인다.
 - 엔진을 쓰지 않는 서비스만 이름을 지정해 띄우면(`up -d db`) 뜬다. 화면 · 인식은 model-api 가 있어야 한다.
