@@ -260,6 +260,49 @@ describe.skipIf(!HAS_DB)('악보 종류 확인', () => {
     vi.restoreAllMocks();
     expect(done).toMatchObject({ status: 'completed', fallback: false });
   });
+
+  /** 구조가 없다고 대체를 돌려주면서 종류도 다르다고 하는 model-api — 결과 파일이 없는 대체 */
+  const mismatchNoStructure = () => {
+    fake.on('post', '/v1/omr/staff', (q, s) => {
+      void (async () => {
+        const id = await h.requestIdOf(String(q.body.request_no));
+        await db.exec("INSERT INTO processing_job (request_id, confirmed_score_type, structure_verdict, type_mismatch) VALUES (?, 'staff', 'fail', TRUE)", [id]);
+        s.json(recognized({ fallback: true, fallback_reason: 'NO_SCORE_STRUCTURE', structure_verdict: 'fail', validity_grade: null,
+          musicxml: null, midi_base64: null, type_mismatch: true, detected_type: 'jeongganbo' }));
+      })();
+    });
+  };
+
+  it('받아 둔 대체 이유를 DB 에 적고, 그대로 답하면 그 이유로 끝낸다 (#105)', async () => {
+    mismatchNoStructure();
+    const u = await loggedInAgent(app, 't4');
+    const no = await upload(u);
+    await asking(u, no);
+    const id = await h.requestIdOf(no);
+    expect((await db.one<{ pending_fallback_reason: string | null }>('SELECT pending_fallback_reason FROM processing_job WHERE request_id = ?', [id]))!
+      .pending_fallback_reason).toBe('no_structure');
+    worker.stopWorker(); // 다시 켜도 이유가 남는다 — 이유는 메모리가 아니라 DB 에 있다
+    await worker.startWorker();
+    const r = await u.post(`/api/requests/${no}/type-confirmation`).send({ change_to: null });
+    expect(r.body).toMatchObject({ status: 'completed', fallback: true, fallback_reason: 'NO_SCORE_STRUCTURE' });
+  });
+
+  it('작업자 메모리에 없던 질문도 감시 마감에 DB 의 받아 둔 이유로 끝낸다 (#105 재시작)', async () => {
+    fake.on('post', '/v1/omr/staff', ok);
+    await h.setSettings({ timeout_seconds: 1 }); // 마감은 접수 때의 설정 판본을 따르므로 올리기 전에 바꾼다
+    worker.stopWorker();
+    const u = await loggedInAgent(app, 't5');
+    const no = await upload(u);
+    const id = await h.requestIdOf(no);
+    // 다른 web 프로세스가 묻던 중 꺼진 상태를 DB 에만 만든다 — 이 프로세스의 메모리에는 아무것도 없다
+    await db.exec("INSERT INTO processing_job (request_id, confirmed_score_type, structure_verdict, type_mismatch, pending_fallback_reason) VALUES (?, 'staff', 'fail', TRUE, 'no_structure')", [id]);
+    await db.exec("UPDATE score_request SET status = 'awaiting_type_answer' WHERE request_id = ?", [id]);
+    await worker.startWorker();
+    advanceMonotonic(60_000);
+    const done = await finished(u, no);
+    vi.restoreAllMocks();
+    expect(done).toMatchObject({ status: 'completed', fallback: true, fallback_reason: 'NO_SCORE_STRUCTURE' });
+  });
 });
 
 describe.skipIf(!HAS_DB)('시계가 뒤로 밀릴 때 (#105)', () => {

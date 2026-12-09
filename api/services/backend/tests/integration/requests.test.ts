@@ -3,7 +3,7 @@
 //   인식을 끝내는 일은 작업자(#35) 몫이라 완료 상태는 helpers/db.ts 가 DB 에 직접 만든다 — 인식까지 잇는 시험은 #35 에서.
 import { HAS_DB } from '../helpers/env.js';
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import request from 'supertest';
 import type { Server } from 'node:http';
@@ -33,6 +33,12 @@ afterAll(async () => { if (HAS_DB) { await fake.close(); await db.closePool(); }
 const count = async () => Number((await db.one<{ n: number }>('SELECT COUNT(*) AS n FROM score_request'))!.n);
 const lastGate = async (gate: string) => (await db.one<{ reason_code: string }>(
   'SELECT reason_code FROM gate_event WHERE gate_code = ? ORDER BY event_id DESC LIMIT 1', [gate]))?.reason_code;
+// #94 업로드 임시 폴더(볼륨 .incoming) 안의 파일 — 지우기는 응답이 끝난 뒤라 잠깐 기다린다
+const incoming = () => (existsSync(join(process.env.STORAGE_DIR!, '.incoming')) ? readdirSync(join(process.env.STORAGE_DIR!, '.incoming')) : []);
+async function waitEmptyIncoming(): Promise<void> {
+  for (let i = 0; i < 20 && incoming().length > 0; i++) await new Promise((r) => setTimeout(r, 50));
+  expect(incoming()).toEqual([]);
+}
 const uploadPng = (u: ReturnType<typeof request.agent>, name = 'score.png') =>
   u.post('/api/requests').field('score_type', 'staff').attach('file', makePng(1000, 900), name);
 
@@ -49,6 +55,7 @@ describe.skipIf(!HAS_DB)('악보 올리기', () => {
       'SELECT u.storage_uri, u.image_short_side_px FROM upload_file u JOIN score_request r USING (request_id) WHERE r.request_no = ?', [up.body.id]);
     expect(f).toMatchObject({ storage_uri: `${up.body.id}/original.png`, image_short_side_px: 900 });
     expect(existsSync(join(process.env.STORAGE_DIR!, f!.storage_uri))).toBe(true);
+    expect(incoming()).toEqual([]); // #94 임시 폴더에서 요청 폴더로 옮겼다
   });
 
   it('사진 여러 장은 올린 순서대로 한 요청 — 쪽 수 · 파일 번호, 한글 이름이 깨지지 않는다', async () => {
@@ -81,6 +88,7 @@ describe.skipIf(!HAS_DB)('악보 올리기', () => {
     expect(r4.body.error.fix).toContain('MIDI·MusicXML은 받지 않습니다');
     expect(r4.body.error.details).toMatchObject({ allowed: ['image', 'pdf'] });
     expect(await count()).toBe(before);
+    await waitEmptyIncoming(); // #94 반려한 임시 파일은 남지 않는다
   });
 
   it('상한을 넘는 파일 · 파일 수는 500 이 아니라 G1 코드로 반려한다', async () => {
@@ -116,6 +124,11 @@ describe.skipIf(!HAS_DB)('악보 올리기', () => {
       const c = await uploadPng(a);
       expect(c.status).toBe(429);
       expect(c.body.error.code).toBe('WEB_HOURLY_LIMIT');
+      // #94 본문을 받기 전에 본다 — 용량 상한을 넘는 파일이어도 G1(413)이 아니라 G12(429), 임시 파일도 남지 않는다
+      const big = await a.post('/api/requests').field('score_type', 'staff').attach('file', Buffer.alloc(20971521), 'big.png');
+      expect(big.status).toBe(429);
+      expect(big.body.error.code).toBe('WEB_HOURLY_LIMIT');
+      await waitEmptyIncoming();
     } finally {
       await h.setSettings({ web_max_active_per_client: 100000, web_hourly_request_cap: 100000 });
     }
