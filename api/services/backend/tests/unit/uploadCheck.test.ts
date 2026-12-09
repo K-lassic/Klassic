@@ -1,7 +1,11 @@
 // #34 업로드 검사 — DB 없이 돈다. 검사 순서 · 코드는 upload-rules.json · model-api 검사기와 같아야 한다.
 import '../helpers/env.js';
 import { describe, expect, it } from 'vitest';
-import { checkUpload } from '../../src/web/uploadCheck.js';
+import { checkUpload as checkInputs, inputFromBuffer } from '../../src/web/uploadCheck.js';
+
+// #94 검사는 머리 · 끝 · 크기만 받는다 — 시험의 버퍼를 같은 모양으로 바꿔 넘긴다
+const checkUpload = (files: { originalName: string; data: Buffer }[], t: string | undefined) =>
+  checkInputs(files.map((f) => inputFromBuffer(f.originalName, f.data)), t);
 import { errorBody } from '../../src/web/errors.js';
 import { MIDI, PDF, makePng } from '../helpers/files.js';
 
@@ -85,5 +89,27 @@ describe('업로드 검사 (G1)', () => {
     const verdict = checkUpload([png('long.png', 300, 4000)], 'staff');
     expect(verdict.details.after_upscale).toBe(true);
     expect(errorBody(verdict.code!, verdict.details).error.message).toContain('쪽별로 나누어');
+  });
+});
+
+describe('#94 디스크 임시 파일에서 머리 · 끝만 읽기', () => {
+  it('파일에서 읽은 입력은 버퍼에서 만든 입력과 판정이 같다 — 큰 파일도 머리 1MiB · 끝 64바이트만', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { tmpdir } = await import('node:os');
+    const { inputFromFile, HEAD_BYTES, TAIL_BYTES } = await import('../../src/web/uploadCheck.js');
+    const dir = mkdtempSync(join(tmpdir(), 'klassic-94-'));
+    for (const [name, data] of [['ok.png', makePng(1000, 900)], ['cut.png', makePng(1000, 900).subarray(0, 60)], ['b.pdf', PDF]] as const) {
+      const p = join(dir, name);
+      writeFileSync(p, data);
+      const fromFile = await inputFromFile(name, p);
+      expect(fromFile.size).toBe(data.length);
+      expect(checkInputs([fromFile], 'staff')).toEqual(checkUpload([{ originalName: name, data: Buffer.from(data) }], 'staff'));
+    }
+    const big = Buffer.concat([makePng(1000, 900).subarray(0, 33), Buffer.alloc(3 * HEAD_BYTES), Buffer.from('0000IEND0000')]);
+    writeFileSync(join(dir, 'big.png'), big);
+    const input = await inputFromFile('big.png', join(dir, 'big.png'));
+    expect([input.size, input.head.length, input.tail.length]).toEqual([big.length, HEAD_BYTES, TAIL_BYTES]);
+    expect(input.tail.subarray(-8, -4).toString('ascii')).toBe('IEND');
   });
 });

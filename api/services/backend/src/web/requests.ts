@@ -6,20 +6,23 @@
 //   v0.1.1 web/requests.ts 에서 달라진 점:
 //     용량 상한을 넘는 파일이 500 이 아니라 413 UPLOAD_TOO_LARGE · 한글 파일 이름이 깨지지 않음(UTF-8)
 //     · 결과 파일이 사라졌으면 500 이 아니라 RESULT_EXPIRED. 내려받기(/original)는 exports.ts.
-import { Router, type RequestHandler } from 'express';
+//   #94 업로드는 메모리가 아니라 볼륨 임시 폴더로 받고(검사는 머리 · 끝만), G12 는 본문을 받기 전에 먼저 본다.
+import { Router, type Request, type RequestHandler } from 'express';
+import { openAsBlob } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import multer from 'multer';
 import { parseMidi, parseMusicXml } from '@gugak/score-core';
 import { exec, one, tx } from '../db/pool.js';
-import { currentSettings } from '../config/settings.js';
+import { currentSettings, type Settings } from '../config/settings.js';
 import { fallbackCode, shared } from '../config/shared.js';
 import { ApiError, wrap } from './errors.js';
-import { checkUpload } from './uploadCheck.js';
+import { checkUpload, inputFromBuffer, inputFromFile } from './uploadCheck.js';
 import { enforceWebLimit, withWebLimitLock } from './webLimit.js';
 import { loadOwnedRequest } from './ownership.js';
 import { receiveExample } from './examples.js';
 import { recordGate } from '../services/gateEvents.js';
 import { inspectPdf } from '../services/uploadInspect.js';
-import { readStored, removeRequestDir, saveFile } from '../services/storage.js';
+import { incomingDir, moveIntoStorage, readStored, removeRequestDir, saveFile } from '../services/storage.js';
 import { answerTypeQuestion, enqueueRecognition, pagePreview } from '../services/requestWorker.js';
 import { switchToUserFallback } from '../services/fallback.js';
 import { buildRequestStatus } from '../services/requestStatus.js';
@@ -33,15 +36,41 @@ function limits() {
 }
 
 let upload: multer.Multer | null = null;
-/** 파일은 메모리로 받아 검사한 뒤에만 저장한다. 메모리 상한 = 한 장 상한 × 장 수(30) — 실제 본문은 Nginx 본문 상한(210m)이 먼저 막는다 */
+/** #94 파일은 볼륨의 임시 폴더(.incoming)에 받는다 — 메모리에 두면 190MB 3건 동시에 677MB 를 썼다(#34 측정, mem_limit 1g).
+ *  검사는 머리 · 끝만 읽고, 접수하면 요청 폴더로 옮긴다(rename). 반려 · 실패한 임시 파일은 응답이 끝날 때 지운다(cleanupUploads) */
 function uploader(): multer.Multer {
   const { maxPages, maxBytes } = limits();
-  upload ??= multer({ storage: multer.memoryStorage(), limits: { fileSize: maxBytes, files: maxPages }, defParamCharset: 'utf8' });
+  upload ??= multer({ storage: multer.diskStorage({ destination: incomingDir() }), limits: { fileSize: maxBytes, files: maxPages }, defParamCharset: 'utf8' });
   return upload;
 }
 
+/** #94 응답이 끝나면(성공 · 반려 · 끊김) 남은 임시 파일을 지운다 — 접수한 파일은 이미 옮겨져 없다 */
+function cleanupUploads(req: Request): void {
+  for (const f of (req.files as Express.Multer.File[] | undefined) ?? []) {
+    if (f.path) rm(f.path, { force: true }).catch((e) => logger.warn({ err: e }, '업로드 임시 파일을 지우지 못함'));
+  }
+}
+
+/** G12 한도 검사 — 반려하면 게이트 기록을 남긴다 */
+async function checkWebLimit(req: Request, s: Settings): Promise<void> {
+  try {
+    await enforceWebLimit(req.accountId!, req.clientAddrHash!, s);
+  } catch (e) {
+    if (e instanceof ApiError) await recordGate('G12', 'web', 'client', req.clientAddrHash ?? null, e.code);
+    throw e;
+  }
+}
+
+/** #94 본문(파일)을 받기 전에 G12 를 먼저 본다 — 한도에 걸린 요청은 파일을 디스크에 쓰지도 않는다.
+ *  잠금 없이 보는 빠른 반려이고, 같은 계정의 동시 요청은 접수 때 잠금 안에서 다시 본다(#197) */
+const precheckWebLimit: RequestHandler = wrap(async (req, _res, next) => {
+  await checkWebLimit(req, await currentSettings());
+  next();
+});
+
 /** multer 가 상한에 걸려 멈추면 G1 코드로 반려하고 게이트 기록을 남긴다 */
 const receiveFiles: RequestHandler = (req, res, next) => {
+  res.on('close', () => cleanupUploads(req));
   uploader().any()(req, res, (err: unknown) => {
     if (!(err instanceof multer.MulterError)) { next(err); return; }
     const { maxPages, maxBytes } = limits();
@@ -58,10 +87,13 @@ const createRequest = wrap(async (req, res) => {
   const scoreType = typeof req.body?.score_type === 'string' ? req.body.score_type : undefined;
   const s = await currentSettings();
 
-  let verdict = checkUpload(files.map((f) => ({ originalName: f.originalname, data: f.buffer })), scoreType);
+  // #94 디스크로 받은 파일은 머리 · 끝만 읽는다. 예시 파일(examples.ts)은 메모리 버퍼로 온다
+  const inputs = await Promise.all(files.map((f) => (f.path ? inputFromFile(f.originalname, f.path) : inputFromBuffer(f.originalname, f.buffer))));
+  let verdict = checkUpload(inputs, scoreType);
   let pdfPageCount: number | null = null;
   if (verdict.remoteCheck) {
-    const remote = await inspectPdf(files[0].originalname, files[0].buffer, scoreType);
+    const f0 = files[0];
+    const remote = await inspectPdf(f0.originalname, f0.path ? await openAsBlob(f0.path, { type: 'application/pdf' }) : f0.buffer, scoreType);
     if (remote) {
       verdict = { ...verdict, ok: remote.ok, code: remote.code, details: remote.details, shortEdgePx: remote.shortEdgePx };
       pdfPageCount = remote.pdfPageCount;
@@ -78,18 +110,14 @@ const createRequest = wrap(async (req, res) => {
   // #197 한도 검사 → 파일 저장 → 접수 INSERT 를 같은 계정 · 주소 잠금 안에서 한다 — 동시에 온 요청이 서로의 행을 못 보고 모두 통과하던 경쟁을 막는다.
   //   반려(429)는 저장 전에 일어나 행 · 파일을 남기지 않는다.
   const requestId = await withWebLimitLock(req.accountId!, req.clientAddrHash!, s, async () => {
-    try {
-      await enforceWebLimit(req.accountId!, req.clientAddrHash!, s);
-    } catch (e) {
-      if (e instanceof ApiError) await recordGate('G12', 'web', 'client', req.clientAddrHash ?? null, e.code);
-      throw e;
-    }
+    await checkWebLimit(req, s);
     try {
       // 파일마다 저장 — 한 개면 original.<ext>, 여러 장이면 올린 순서대로 original<n>.<ext>
       const stored: { file: Express.Multer.File; uri: string; shortEdgePx: number | null }[] = [];
       for (const [i, f] of files.entries()) {
         const ext = (f.originalname.match(/\.[A-Za-z0-9]+$/)?.[0] ?? '').toLowerCase();
-        const uri = await saveFile(`${requestNo}/original${files.length > 1 ? i + 1 : ''}${ext}`, f.buffer);
+        const rel = `${requestNo}/original${files.length > 1 ? i + 1 : ''}${ext}`;
+        const uri = f.path ? await moveIntoStorage(rel, f.path) : await saveFile(rel, f.buffer);
         stored.push({ file: f, uri, shortEdgePx: verdict.pages?.[i]?.shortEdgePx ?? verdict.shortEdgePx });
       }
       return await tx(async (conn) => {
@@ -136,7 +164,7 @@ export async function readResult(uri: string, requestNo: string): Promise<Buffer
 
 export const requestsRouter = Router();
 
-requestsRouter.post('/requests', receiveFiles, createRequest);
+requestsRouter.post('/requests', precheckWebLimit, receiveFiles, createRequest);
 requestsRouter.post('/requests/example', receiveExample, createRequest);
 
 requestsRouter.get('/requests/:no', wrap(async (req, res) => {

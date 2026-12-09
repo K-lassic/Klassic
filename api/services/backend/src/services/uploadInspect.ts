@@ -17,9 +17,10 @@ export interface RemoteVerdict {
 interface CheckBody { ok: boolean; kind: string; short_edge_px: number | null; pdf_page_count: number | null }
 interface ErrorBody { error?: { code?: string; details?: Record<string, unknown> } }
 
-export async function inspectPdf(name: string, data: Buffer, scoreType: string | undefined): Promise<RemoteVerdict | null> {
+export async function inspectPdf(name: string, data: Buffer | Blob, scoreType: string | undefined): Promise<RemoteVerdict | null> {
   const form = new FormData();
-  form.set('file', blobOf(data, 'application/pdf'), name);
+  // #94 디스크 임시 파일은 Blob(fs.openAsBlob)으로 받아 메모리에 다 올리지 않고 보낸다
+  form.set('file', data instanceof Blob ? data : blobOf(data, 'application/pdf'), name);
   if (scoreType) form.set('score_type', scoreType);
   try {
     const r = await modelJson<CheckBody>('POST', '/v1/internal/upload-check', form, { timeoutMs: 20000 });

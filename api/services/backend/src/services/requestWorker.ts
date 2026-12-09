@@ -4,6 +4,7 @@
 //     web 컨테이너 안에서만 돈다(server.ts). 대기열은 메모리에 있고 기준은 DB 다 — web 이 다시 켜지면 startWorker 가 끝나지 않은 요청을 DB 에서 다시 줄 세운다.
 //   마감 두 개: 대기 상한(접수 + 제한 × 쪽 수) · 처리 마감(처리 시작 + 제한 × 쪽 수). 1초 감시가 넘긴 요청을 끝낸다.
 //   종류 불일치: 인식을 멈추지 않고 결과를 받아 둔 채 awaiting_type_answer 로 묻는다. 답이 없으면 마감에 고른 종류 결과로 끝낸다.
+//     받아 둔 대체 이유는 DB processing_job.pending_fallback_reason 에 둔다 — web 이 다시 켜져도 원래 이유로 끝낸다 (#105).
 //   끝 시각은 GREATEST(현재, started_at) 로 적는다 — 서버 PC(WSL2) 시계가 ms 단위로 뒤로 보정되면 DB 제약 chk_stage_time 에 걸려
 //     정상 요청이 오류 없이 대체 악보로 끝나기 때문이다 (#105 · session.ts 와 같은 방법).
 //   v0.1.1 services/requestWorker.ts 에서 달라진 점:
@@ -49,8 +50,19 @@ export function pagePreview(requestId: number): PagePreview | null { return prev
 
 const queue: Job[] = [];
 const running = new Set<number>();
-/** 종류를 묻는 동안 받아 둔 대체 이유(인식 성공이면 null). 재시작으로 잃으면 저장된 결과가 있는지로 판단한다 */
-const pendingAnswer = new Map<number, DbFallbackReason | null>();
+/**
+ * 종류를 묻는 동안 받아 둔 대체 이유(인식 성공이면 null)를 DB 에 적는다 (#105).
+ * 전에는 메모리에만 있어 재시작하면 사라졌고, 결과 파일이 없는 대체(no_structure · distrust 등)가 recognition_failed 로 바뀌었다.
+ * processing_job 행은 model-api 가 인식할 때 만든다 — 행이 없으면 아무것도 적지 않고, 읽을 때 null(저장된 결과로 판단)이 된다.
+ */
+async function savePendingReason(requestId: number, reason: DbFallbackReason | null): Promise<void> {
+  await exec('UPDATE processing_job SET pending_fallback_reason = ? WHERE request_id = ?', [reason, requestId]);
+}
+async function pendingReason(requestId: number): Promise<DbFallbackReason | null> {
+  const r = await one<{ pending_fallback_reason: DbFallbackReason | null }>(
+    'SELECT pending_fallback_reason FROM processing_job WHERE request_id = ?', [requestId]);
+  return r?.pending_fallback_reason ?? null;
+}
 let started = false;
 let watchdog: NodeJS.Timeout | null = null;
 
@@ -259,7 +271,7 @@ async function applyRecognition(job: Job, r: RecognitionResult): Promise<void> {
 
   const answered = await one<{ type_answer: string | null }>('SELECT type_answer FROM processing_job WHERE request_id = ?', [job.requestId]);
   if (r.type_mismatch && !answered?.type_answer) {
-    pendingAnswer.set(job.requestId, fallbackReason);
+    await savePendingReason(job.requestId, fallbackReason);
     await exec("UPDATE score_request SET status = 'awaiting_type_answer' WHERE request_id = ? AND status = 'converting'", [job.requestId]);
     return;
   }
@@ -268,7 +280,6 @@ async function applyRecognition(job: Job, r: RecognitionResult): Promise<void> {
 
 /** 인식 결과로 끝낸다. 대체 이유가 있거나 저장된 결과가 없으면 대체 */
 async function finalize(requestId: number, fallbackReason: DbFallbackReason | null): Promise<void> {
-  pendingAnswer.delete(requestId);
   if (fallbackReason) { await completeWithFallback(requestId, fallbackReason); return; }
   const has = await one("SELECT 1 AS x FROM score_result WHERE request_id = ? AND origin = 'recognized'", [requestId]);
   if (!has) { await completeWithFallback(requestId, 'recognition_failed'); return; }
@@ -285,8 +296,8 @@ export async function answerTypeQuestion(requestId: number, changeTo: 'staff' | 
   const changed = changeTo !== null && changeTo !== r.chosen_score_type;
   await exec('UPDATE processing_job SET type_answer = ? WHERE request_id = ? AND type_mismatch = TRUE',
     [changed ? 'changed' : 'kept', requestId]);
-  if (!changed) { await finalize(requestId, pendingAnswer.get(requestId) ?? null); return; }
-  pendingAnswer.delete(requestId);
+  if (!changed) { await finalize(requestId, await pendingReason(requestId)); return; }
+  await savePendingReason(requestId, null); // 다시 인식하므로 받아 둔 이유는 버린다
   await exec("DELETE FROM score_result WHERE request_id = ? AND origin = 'recognized'", [requestId]);
   // 고른 종류를 DB 에 남겨 재시작 · 대체 악보도 새 종류를 쓰게 하고, 처리 시작을 다시 찍어 마감도 지금부터 잰다
   await exec("UPDATE score_request SET chosen_score_type = ?, status = 'converting' WHERE request_id = ?", [changeTo, requestId]);
@@ -312,7 +323,7 @@ export async function watchdogTick(): Promise<void> {
       ? phaseStart(r.request_id, 'wait', r.waited_ms) + limitMs
       : phaseStart(r.request_id, 'run', r.run_ms) + limitMs + DEADLINE_GRACE_MS;
     if (monotonicNowMs() < deadline) continue;
-    if (r.status === 'awaiting_type_answer') await finalize(r.request_id, pendingAnswer.get(r.request_id) ?? null);
+    if (r.status === 'awaiting_type_answer') await finalize(r.request_id, await pendingReason(r.request_id));
     else await completeWithFallback(r.request_id, 'timeout');
   }
 }
