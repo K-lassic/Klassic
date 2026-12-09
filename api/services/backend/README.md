@@ -193,7 +193,7 @@ docker compose run --rm -T web node dist/tools/confirmLicense.js --operator <운
 | 요청이 한동안 `queued` | 동시 처리 상한(`web_concurrency_share`)만큼 앞 요청을 처리 중. 마감을 넘기면 `TIMEOUT` 대체로 끝난다 | 설정 판본 확인 · `docker compose logs web` |
 | `/score` 410 인데 보관 기간 안 · 로그 `DB 에 있는 결과 파일이 저장소에 없음` | DB 와 볼륨이 어긋남 | 볼륨 `klassic-api_storage` 가 붙어 있는지 · 지워지지 않았는지 |
 | 로그 `주기 정리 — 확인 필요` | `missing_files` = DB 에 있는데 파일이 없음 · `orphan_files` = DB 에 없는 파일(10분 넘은 것) · `purge_failed` · `failed_steps` = 정리 실패. 고아 파일은 보고만 하고 지우지 않는다 | 로그의 `missing_sample` · `orphan_sample` 로 경로를 확인. 정리 실패는 다음 주기에 다시 처리되며, 계속되면 `logs web` 의 오류를 본다 |
-| 큰 업로드가 수십 초 걸리거나 web 이 `Exited (137)` | 업로드는 검사가 끝날 때까지 메모리에 있다. 측정: 190MB 3건 동시 677MB · 15초 (`mem_limit` 1g) | `docker stats` 로 확인 후 한도 조정 (#49) |
+| 큰 업로드가 수십 초 걸리거나 web 이 `Exited (137)` | #94 부터 업로드는 볼륨 `storage` 의 `.incoming/` 에 받고(검사는 머리 · 끝만 읽음) 접수 때 요청 폴더로 옮긴다. 측정(2026-12-09, 시험 DB + web 앱 한 프로세스, 컨테이너 `--memory=1g`): 190MB(19MB 사진 10장) 5건 동시 — 최대 RSS 이전 1037MB → 182MB, 15초. 그 전 측정: 190MB 3건 동시 677MB · 15초 | `docker stats` 로 확인 후 한도 조정 (#49). `.incoming/` 에 1시간 넘은 파일이 쌓이면 접수가 중간에 멈춘 것 — web 을 다시 켜면 지운다 |
 | 로그인 · 가입이 가끔 500, 로그에 `sqlState 23000 · errno 4025` | DB CHECK 제약 위반 (mysql2 가 코드 이름을 `AUTOEXTEND_SIZE` 로 잘못 붙임) — `chk_session_time` 이면 서버 PC 시계가 뒤로 보정된 것 | #27 에서 `ended_at = GREATEST(현재, started_at)` 로 막았다. 다른 제약이면 `SHOW CREATE TABLE` 로 확인 |
 | 로그인하면 `LOGIN_ALREADY_ACTIVE` | 같은 계정이 다른 브라우저에서 10분 안에 활동 중 (한 계정 한 곳) | 그 브라우저에서 로그아웃하거나 10분 기다린다 |
 

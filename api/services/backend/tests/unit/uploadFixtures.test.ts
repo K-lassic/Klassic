@@ -5,7 +5,11 @@ import '../helpers/env.js';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { checkUpload } from '../../src/web/uploadCheck.js';
+import { checkUpload as checkInputs, inputFromBuffer } from '../../src/web/uploadCheck.js';
+
+// #94 검사는 머리 · 끝 · 크기만 받는다 — 시험의 버퍼를 같은 모양으로 바꿔 넘긴다
+const checkUpload = (files: { originalName: string; data: Buffer }[], t: string | undefined) =>
+  checkInputs(files.map((f) => inputFromBuffer(f.originalName, f.data)), t);
 import { makePng } from '../helpers/files.js';
 
 const DIR = join(process.env.SHARED_DIR!, 'fixtures', 'upload');
