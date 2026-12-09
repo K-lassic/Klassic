@@ -2,12 +2,38 @@
 //
 //   구조에서의 위치: requests.ts 가 파일을 저장하기 전에 부른다. 반려하면 요청 행을 만들지 않는다.
 //     PDF 는 형식 · 용량 · 악보 종류만 여기서 보고 나머지는 model-api 검사기에 맡긴다(remoteCheck → uploadInspect.ts). 코드는 model-api 와 같다.
+//   #94 파일 전체 대신 머리 1MiB · 끝 64바이트 · 크기만 받는다(UploadInput) — web 이 업로드를 디스크 임시 파일로 받기 때문.
 //   v0.1.1 web/uploadCheck.ts 에서 달라진 점: 사용자가 올릴 수 있는 사진 · PDF 만 검사한다.
 //   #33 후속: 사진 화소·긴 변도 shared 기준(자동 확대 후 크기 포함)으로 검사해 접수 뒤 대체 악보가 되는 것을 막는다.
 //     MIDI · MusicXML 은 형식 단계에서 반려되므로 구조 검사(fast-xml-parser · fflate · @tonejs/midi)는 옮기지 않았다.
+import { open } from 'node:fs/promises';
 import { shared, type UploadKindRule } from '../config/shared.js';
 
-export interface UploadInput { originalName: string; data: Buffer }
+/** #94 검사에 쓰는 것은 파일 머리 · 끝 · 크기뿐이다 — 파일 전체를 메모리에 올리지 않고 디스크의 임시 파일에서 이만큼만 읽는다.
+ *  머리 1MiB: JPEG 은 스캔 시작(SOS) 전까지의 머리 칸(EXIF · ICC 등)에서 크기를 읽는다. 끝 64바이트: PNG IEND · JPEG EOI */
+export const HEAD_BYTES = 1024 * 1024;
+export const TAIL_BYTES = 64;
+export interface UploadInput { originalName: string; size: number; head: Buffer; tail: Buffer }
+
+/** 메모리에 있는 파일(예시 파일 · 시험) → 검사 입력 */
+export function inputFromBuffer(originalName: string, data: Buffer): UploadInput {
+  return { originalName, size: data.length, head: data.subarray(0, HEAD_BYTES), tail: data.subarray(Math.max(0, data.length - TAIL_BYTES)) };
+}
+
+/** #94 디스크의 임시 파일 → 검사 입력. 머리 · 끝만 읽는다 */
+export async function inputFromFile(originalName: string, path: string): Promise<UploadInput> {
+  const fh = await open(path, 'r');
+  try {
+    const size = (await fh.stat()).size;
+    const head = Buffer.alloc(Math.min(size, HEAD_BYTES));
+    await fh.read(head, 0, head.length, 0);
+    const tail = Buffer.alloc(Math.min(size, TAIL_BYTES));
+    await fh.read(tail, 0, tail.length, size - tail.length);
+    return { originalName, size, head, tail };
+  } finally {
+    await fh.close();
+  }
+}
 /** 사진 한 장의 판정 — 올린 순서대로 */
 export interface UploadPageInfo { fileNo: number; shortEdgePx: number }
 export interface UploadVerdict {
@@ -50,21 +76,21 @@ function matchesMagic(rule: UploadKindRule, data: Buffer): boolean {
 function detectKind(input: UploadInput): string | null {
   const e = ext(input.originalName);
   for (const [kind, rule] of Object.entries(shared().uploadRules.kinds)) {
-    if (rule.extensions.includes(e) && matchesMagic(rule, input.data)) return kind;
+    if (rule.extensions.includes(e) && matchesMagic(rule, input.head)) return kind;
   }
   return null;
 }
 
 // --- 사진 머리 읽기: 크기와 손상 여부 ---------------------------------------------------
-function pngInfo(b: Buffer): { w: number; h: number } | null {
+function pngInfo(b: Buffer, tail: Buffer): { w: number; h: number } | null {
   if (b.length < 33 || b.toString('ascii', 12, 16) !== 'IHDR') return null;
   const w = b.readUInt32BE(16), h = b.readUInt32BE(20);
   // 끝 청크 IEND 가 있어야 온전한 파일로 본다
-  if (b.toString('ascii', b.length - 8, b.length - 4) !== 'IEND') return null;
+  if (tail.length < 8 || tail.toString('ascii', tail.length - 8, tail.length - 4) !== 'IEND') return null;
   return w > 0 && h > 0 ? { w, h } : null;
 }
 
-function jpegInfo(b: Buffer): { w: number; h: number } | null {
+function jpegInfo(b: Buffer, tail: Buffer): { w: number; h: number } | null {
   let i = 2;
   let size: { w: number; h: number } | null = null;
   while (i + 9 < b.length) {
@@ -80,14 +106,13 @@ function jpegInfo(b: Buffer): { w: number; h: number } | null {
     i += 2 + len;
   }
   // 끝 표시(EOI)가 있어야 온전한 파일
-  const tail = b.subarray(Math.max(0, b.length - 64));
   if (tail.indexOf(Buffer.from([0xff, 0xd9])) < 0) return null;
   return size && size.w > 0 && size.h > 0 ? size : null;
 }
 
-function webpInfo(b: Buffer): { w: number; h: number } | null {
+function webpInfo(b: Buffer, size: number): { w: number; h: number } | null {
   if (b.length < 30) return null;
-  if (b.readUInt32LE(4) + 8 > b.length) return null; // RIFF 길이보다 짧으면 잘린 파일
+  if (b.readUInt32LE(4) + 8 > size) return null; // RIFF 길이보다 짧으면 잘린 파일
   const chunk = b.toString('ascii', 12, 16);
   if (chunk === 'VP8 ') return { w: b.readUInt16LE(26) & 0x3fff, h: b.readUInt16LE(28) & 0x3fff };
   if (chunk === 'VP8L') {
@@ -98,10 +123,11 @@ function webpInfo(b: Buffer): { w: number; h: number } | null {
   return null;
 }
 
-function imageSize(b: Buffer): { w: number; h: number } | null {
-  if (hexAt(b, 0, '89504e470d0a1a0a')) return pngInfo(b);
-  if (hexAt(b, 0, 'ffd8ff')) return jpegInfo(b);
-  if (hexAt(b, 0, '52494646')) return webpInfo(b);
+function imageSize(f: UploadInput): { w: number; h: number } | null {
+  const b = f.head;
+  if (hexAt(b, 0, '89504e470d0a1a0a')) return pngInfo(b, f.tail);
+  if (hexAt(b, 0, 'ffd8ff')) return jpegInfo(b, f.tail);
+  if (hexAt(b, 0, '52494646')) return webpInfo(b, f.size);
   return null;
 }
 
@@ -132,20 +158,20 @@ export function checkUpload(files: UploadInput[], scoreType: string | undefined)
 
   if (kinds[0] === 'pdf') {
     const max = rules.kinds.pdf.max_bytes;
-    if (files[0].data.length > max) return { ...reject('UPLOAD_TOO_LARGE', 'pdf', { max_bytes: max, actual_bytes: files[0].data.length }), remoteCheck: true };
+    if (files[0].size > max) return { ...reject('UPLOAD_TOO_LARGE', 'pdf', { max_bytes: max, actual_bytes: files[0].size }), remoteCheck: true };
     if (!validScoreType(scoreType)) return { ...reject('UPLOAD_SCORE_TYPE_REQUIRED', 'pdf'), remoteCheck: true };
     return { ok: true, code: null, kind: 'pdf', shortEdgePx: null, details: {}, remoteCheck: true };
   }
 
   const sizes: { w: number; h: number }[] = [];
   for (const [n, f] of files.entries()) {
-    const size = imageSize(f.data);
+    const size = imageSize(f);
     if (!size) return reject('UPLOAD_CORRUPTED', 'image', where(n + 1));
     sizes.push(size);
   }
   const rule = rules.kinds.image;
   for (const [n, f] of files.entries()) {
-    if (f.data.length > rule.max_bytes) return reject('UPLOAD_TOO_LARGE', 'image', { max_bytes: rule.max_bytes, actual_bytes: f.data.length, ...where(n + 1) });
+    if (f.size > rule.max_bytes) return reject('UPLOAD_TOO_LARGE', 'image', { max_bytes: rule.max_bytes, actual_bytes: f.size, ...where(n + 1) });
   }
   for (const [n, size] of sizes.entries()) {
     const edge = Math.min(size.w, size.h);
