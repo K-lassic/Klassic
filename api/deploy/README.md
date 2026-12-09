@@ -828,6 +828,49 @@ rm api/deploy/nginx/proxy.conf && git checkout -- api/deploy/nginx/proxy.conf
 
 인식 중 `docker stats` 측정과 `api/` · proto_type 동시 실행 영향은 **#49** 에서 본다 — `api/` model-api(#24 · #29)가 있어야 잴 수 있다.
 
+## CI · 필수 검사 등록 (#95)
+
+`.github/workflows/ci.yml`(이름 `ci`)이 모든 PR · main push 에서 항상 돈다. job `changes` 가 바뀐 경로를 보고 `backend.yml` · `frontend.yml` · `model-api.yml` · `compose.yml` 중 해당하는 것만 부르고(`workflow_call`), 마지막 job `ci-ok` 가 결과를 모은다.
+
+- `ci-ok` 판정: 부른 검사가 하나라도 failure · cancelled 면 실패, 건너뛴(skipped) 검사는 통과. 문서만 바꾼 PR 은 네 검사가 모두 skipped → `ci-ok` 성공.
+- 필수 검사로는 `ci-ok` 하나만 건다. 서비스별 검사(`ci / backend / …` 같은 이름)는 경로에 따라 생기지 않으므로 필수로 걸면 문서만 바꾼 PR 이 영원히 pending 이 된다.
+- job 이름 `ci-ok` 를 바꾸면 아래 설정도 같이 바꾼다.
+
+**화면에서 (저장소 admin)** — `ci.yml` 이 main 에 병합되고 `ci-ok` 가 한 번 이상 돈 뒤에 한다 (최근 7일 안에 돈 검사만 검색된다).
+
+1. 저장소 Settings → Branches → Branch protection rules 에서 `main` 규칙을 고친다(없으면 Add rule, Branch name pattern `main`). Rulesets 를 쓰면 Settings → Rules → Rulesets 의 같은 항목.
+2. Require status checks to pass before merging 을 켜고, 검색 칸에 `ci-ok` 를 넣어 고른다 (출처는 GitHub Actions).
+3. Require a pull request before merging 등 기존 설정은 그대로 두고 Save changes.
+
+**같은 일을 gh 로 (실행 전 확인)** — 이 API 는 보호 설정 전체를 **덮어쓴다**. 먼저 지금 설정을 받아 두고, 아래 JSON 의 리뷰 · 관리자 항목을 지금 값에 맞춘 뒤 실행한다.
+
+```bash
+gh api repos/K-lassic/Klassic/branches/main/protection > main-protection-before.json
+```
+
+```bash
+gh api -X PUT repos/K-lassic/Klassic/branches/main/protection -H "Accept: application/vnd.github+json" --input - <<'EOF'
+{
+  "required_status_checks": {
+    "strict": false,
+    "checks": [{ "context": "ci-ok" }]
+  },
+  "enforce_admins": false,
+  "required_pull_request_reviews": {
+    "dismiss_stale_reviews": false,
+    "require_code_owner_reviews": true,
+    "required_approving_review_count": 1
+  },
+  "restrictions": null
+}
+EOF
+```
+
+- 필수 필드 넷(`required_status_checks` · `enforce_admins` · `required_pull_request_reviews` · `restrictions`)은 모두 넣어야 한다. 끄려는 항목은 `null`(enforce_admins 는 `false`).
+- `strict: true` 면 base 가 앞서 갈 때마다 PR 을 갱신해야 병합된다. 지금은 `false`.
+- 정상 결과: 응답 JSON 의 `required_status_checks.checks` 에 `ci-ok` 가 있다. 권한이 없으면 403 · 404 가 나온다(admin 만 가능).
+- 되돌리기: 받아 둔 `main-protection-before.json` 의 값으로 같은 PUT 을 다시 하거나, 화면에서 `ci-ok` 를 뺀다.
+
 ## 참고
 
 - 태그 `v0.1.1` 의 `proto_type/src/app/ops/gateway.mjs` — 경로 규칙 · 내부 API 차단 · 대기 시간을 Nginx `proxy.conf` 로 옮긴다 (127.0.0.1 고정 호출 → 서비스 이름)
