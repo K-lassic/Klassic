@@ -60,7 +60,12 @@ jobs:
           case "$EVENT" in
             pull_request)
               # 병합 커밋의 첫째 부모 = base 브랜치 끝. paths 필터가 PR 에서 보던 범위와 같다
-              base=$(git rev-parse HEAD^1 2>/dev/null) || all=true ;;
+              # 병합 커밋이 아니면(merge ref 가 없어 head 커밋을 받음) HEAD^1 은 PR 의 직전 커밋이라 앞쪽 커밋의 변경을 놓친다 → 넷 다 돌린다 (#95 피클 검토)
+              if [ "$(git rev-list --parents -n1 HEAD | wc -w)" -ge 3 ]; then
+                base=$(git rev-parse HEAD^1 2>/dev/null) || all=true
+              else
+                all=true
+              fi ;;
             push)
               # push 전 main 끝과 비교한다. 새 브랜치(0000…)거나 받아 오지 못하면 넷 다 돌린다
               if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
@@ -82,7 +87,8 @@ jobs:
 
           if [ "$all" = false ]; then
             echo "비교 기준: $base → $(git rev-parse HEAD)"
-            git -c core.quotepath=off diff --no-renames --name-only "$base" HEAD | head -50
+            # 로그용 앞 50줄. 파일이 많으면 head 가 먼저 닫아 git 이 SIGPIPE(141)로 끝나므로 실패로 치지 않는다 (#95 피클 검토)
+            git -c core.quotepath=off diff --no-renames --name-only "$base" HEAD | head -50 || true
             # 이 파일이 바뀌면 묶음 자체를 시험하도록 넷 다 돌린다
             changed '.github/workflows/ci.yml' && all=true
           else
