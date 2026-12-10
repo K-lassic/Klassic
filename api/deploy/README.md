@@ -295,7 +295,7 @@ docker compose up -d --force-recreate --no-deps --wait web admin
 
 model-api 는 정간보를 CPU 로만 돌리는데, 고정 목록에 GPU 패키지가 들어 있어 엔진 볼륨이 크다. [build-cpu-engines.sh](build-cpu-engines.sh) 로 GPU 패키지를 뺀 새 볼륨을 만들어 기존 볼륨과 비교했다. `services/model-api/README.md` 「CPU 전용 정간보 환경」 순서를 따랐다.
 
-**시험용이다. 서비스 기본값은 그대로 `klassic_engines` 다.** 발표에는 검증을 마친 기존 볼륨을 쓰고, 채택은 #96 이미지 작업 때 판단한다.
+**2026-11-02 당시에는 시험용이었고, 서비스 기본값은 `klassic_engines` 였다.** 발표에는 검증을 마친 기존 볼륨을 썼고, 채택은 #96 이미지 작업 때 판단하기로 했다.
 
 > #217 (2026-12-09) 로 CPU 전용이 기본값이 됐다. 엔진 볼륨 기본 이름은 `klassic_engines_cpu` 이고, 새 설치는 설치기가 CPU 전용 고정 목록으로 한다 (아래 「정간보 엔진 CPU 전용 기본값 (#217)」).
 
