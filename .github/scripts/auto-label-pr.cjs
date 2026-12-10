@@ -12,7 +12,7 @@
 //     우선순위  제목에 적힌 이슈 번호 → 없으면 본문의 Closes · Fixes · Resolves(과거형 포함) · Refs · Related 로 연결한 이슈의 P1~P3 (여러 개면 가장 높은 것).
 //               `Closes #1, #2` 처럼 쉼표 · 중점 · 및 · and 로 이은 번호를 모두 읽고, 키워드 앞에 글자가 붙은 `hotfix #12` 는 연결로 읽지 않는다
 //     contract  api/contracts/*.yaml 이 바뀌면 (API 계약 변경 — 상대 담당 리뷰 필수)
-//   보안: pull_request_target 로 쓰기 권한을 받아 도는 파일이다. PR 의 코드를 실행하지 않고(워크플로가 기본 브랜치의 이 파일만 받는다),
+//   보안: 쓰기 권한 토큰으로 도는 파일이다(#95 부터 pull_request, 이 저장소 브랜치의 PR 만). PR 의 코드를 실행하지 않고(워크플로가 기본 브랜치의 이 파일만 받는다),
 //     PR 제목 · 본문을 환경변수 · 셸 명령에 넣지 않는다 — 번호만 받고 API 로 직접 읽으며, gh 는 인자 배열로만 부른다(셸을 거치지 않는다).
 //   사용: REPO=K-lassic/Klassic PR=167 [DRY_RUN=1] GH_TOKEN=... node .github/scripts/auto-label-pr.cjs   (DRY_RUN=1 이면 라벨을 달지 않고 계산만 한다)
 'use strict';
