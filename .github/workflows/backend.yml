@@ -1,6 +1,6 @@
 # backend 를 PR 마다 시험한다 — 빌드 · 단위 · 통합(임시 MariaDB) · 계약 대조 (#95 CI 자동화 · 담당: 팀장)
 #
-#   구조에서의 위치: GitHub 가 PR 을 열거나 고칠 때 · main 에 병합될 때 실행. 실제 서버 · 실제 DB 와는 관계없다.
+#   구조에서의 위치: ci.yml(필수 검사 ci-ok 의 묶음)이 PR · main 병합 때 경로를 보고 부른다 (workflow_call · #95). 실제 서버 · 실제 DB 와는 관계없다.
 #     통합 시험은 이 실행 안에서만 사는 임시 MariaDB(서비스 컨테이너)에 붙는다. 끝나면 사라진다.
 #   무엇을 보나:
 #     1) score-core 빌드 (backend 가 `file:../../packages/score-core` 로 가져다 쓴다)
@@ -9,36 +9,19 @@
 #     4) npm test — TEST_DB_HOST 가 있으므로 tests/integration/* 도 건너뛰지 않고 돈다.
 #        통합 시험의 모든 JSON 응답은 contracts/web-api.yaml 과 대조된다 (tests/helpers/contract.ts · #44)
 #     5) 건너뛴 시험이 0개인지 확인 (#95 완료 기준). DB 연결이 조용히 빠지면 161개가 건너뛰어도 '통과' 로 보이기 때문이다
-#   바뀐 폴더만: 아래 paths 에 걸리는 PR 에서만 돈다. 계약 · 마이그레이션 · shared 가 바뀌어도 돈다.
+#   바뀐 폴더만: ci.yml 의 changes job 이 backend · score-core · shared · contracts/web-api.yaml · db · 이 파일이 바뀌었을 때만 부른다.
 #   DB 계정 값은 이 실행에서만 쓰는 시험용 고정값이다 — 비밀값이 아니다. 실제 값은 api/.env 에만 있다.
 #   pull_request 를 쓴다 (pull_request_target 아님): PR 의 코드를 실행하므로 쓰기 권한 · 비밀값을 주지 않는다.
 name: backend 시험
 
+# ci.yml 이 바뀐 경로를 판정해 부를 때만 돈다 (#95). 판정 기준(옛 paths 필터)은 ci.yml 의 changes job 에 있다.
 on:
-  pull_request:
-    paths:
-      - 'api/services/backend/**'
-      - 'api/packages/score-core/**'
-      - 'api/shared/**'
-      - 'api/contracts/web-api.yaml'
-      - 'api/db/**'
-      - '.github/workflows/backend.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'api/services/backend/**'
-      - 'api/packages/score-core/**'
-      - 'api/shared/**'
-      - 'api/contracts/web-api.yaml'
-      - 'api/db/**'
-      - '.github/workflows/backend.yml'
+  workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  group: backend-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# concurrency 는 부르는 쪽(ci.yml)이 PR · 커밋 단위로 건다 — 여기서 따로 걸면 묶음 실행과 엇갈린다 (#95)
 
 env:
   NODE_VERSION: '22.21.1'
@@ -112,7 +95,9 @@ jobs:
         run: npm test -- --reporter=default --reporter=json --outputFile.json=../../../vitest-backend.json
 
       - name: 건너뛴 시험이 없는지 확인
+        # node 스크립트를 작은따옴표로 넘기는 것이 의도다 — 안의 `${…}` 는 셸이 아니라 JS 템플릿 문자열 (actionlint SC2016 끔 · #95)
         run: |
+          # shellcheck disable=SC2016
           node -e '
             const r = JSON.parse(require("fs").readFileSync("vitest-backend.json", "utf8"));
             const skipped = r.numPendingTests + r.numTodoTests;

@@ -43,7 +43,7 @@ v0.1.1(기존 API, Git 태그 `v0.1.1` 의 `proto_type/`)을 참고해 **이슈 
 3. 서비스마다 **lock 파일을 따로** 둔다 (npm workspaces 로 lock 하나를 같이 쓰지 않는다). score-core 는 `file:` 경로로 연결한다.
 4. DB 마이그레이션은 **날짜·시각 이름**으로 새 파일만 추가한다 → [db/README.md](db/README.md)
 5. 오류 코드는 영역별 파일로 나눈다 → [shared/README.md](shared/README.md)
-6. CI 는 서비스별 워크플로 파일로 나누고 바뀐 폴더만 검사한다.
+6. CI 는 서비스별 워크플로 파일로 나누고 바뀐 폴더만 검사한다. 묶음 `.github/workflows/ci.yml` 이 항상 돌아 바뀐 경로의 워크플로만 부르고, 결과를 job `ci-ok` 하나로 모은다 — 브랜치 보호에는 `ci-ok` 만 건다 → [deploy/README.md](deploy/README.md) 「CI · 필수 검사 등록」 (#95)
 7. 계약(`contracts/`)을 바꿀 때는 PR 로 올리고 상대 쪽 담당자가 리뷰한다.
 8. Nginx 설정은 두 파일로 나눈다 → 아래 「Nginx 설정 나누기」
 
