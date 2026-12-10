@@ -1,6 +1,7 @@
 """#138 구조에서의 위치: 설치 스크립트 → 고정 배포 정보·파일 해시 → 완료 표식.
 
 다운로드 해시 불일치·변경된 잠금·부분 설치를 완료로 취급하지 않는다. tar에서는 고정 파일만 읽는다.
+#217 정간보는 CPU 전용 변형(variant: cpu)을 완료 표식에 남긴다.
 """
 import hashlib
 import json
@@ -49,7 +50,11 @@ def validate(engine, root):
             raise ValueError('정간보 Git 커밋 불일치')
         for relative, expected in spec['files'].items():
             check_file(folder/'repo'/relative, expected)
-    return {'engine': engine, 'version': version, 'input_hashes': input_hashes(engine)}
+    result = {'engine': engine, 'version': version, 'input_hashes': input_hashes(engine)}
+    if spec.get('variant'):
+        # #217 설치 변형(cpu) — 완료 표식에 남겨 GPU 포함 설치(klassic_engines)와 구분한다
+        result['variant'] = spec['variant']
+    return result
 
 
 def extract_checkpoint(root):
