@@ -3,6 +3,6 @@
 #   시험 PR 을 닫으면 이 파일도 사라진다(main 에 들어가지 않음).
 
 
-def test_ci_gate_fails_on_purpose():
-    # 일부러 실패시켜 model-api 검사 → ci-ok 실패 → 병합 막힘을 확인한다 (#95)
-    assert False, "ci-ok 차단 시험용 실패 (#95)"
+def test_ci_gate_passes_for_control():
+    # 대조: 통과하면 ci-ok 통과 → 병합 상태 CLEAN 이 되는지 본다 (#95)
+    assert True
