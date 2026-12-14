@@ -28,6 +28,7 @@ DB · Nginx 경로 나누기(`nginx/`) · 외부 공개 · 운영 설정.
 | 관리자 server `/admin/*` → admin · `/api/*` 는 404 | ✅ |
 | 실제 접속 주소 — `X-Forwarded-For` 를 믿을 대역에서만 받고 하나만 넘김 (앞에 가짜 주소를 붙여도 무시) · `X-Forwarded-Proto: https` 전달 | ✅ |
 | 25MB 업로드 통과 · 215MB 는 413 `UPLOAD_TOO_LARGE` JSON (상한 210m) · Nginx 메모리 5.6MB(업로드를 쌓아 두지 않음) | ✅ |
+| (2026-12-09, #94 후속 PR #229) 상한을 610m(30쪽 × 20MiB + 여유)으로 올린 뒤: 300MiB 는 Nginx 를 지나 web 까지 감(시험에 web 이 없어 502 `WEB_UNAVAILABLE`, 옛 210m 에서는 413) · 620MiB 는 413 | ✅ |
 | web 을 끄면 `/api/*` 만 502, `/api/v1/*` 는 그대로 | ✅ |
 
 남은 확인: 실제 model-api 로 `/api/v1/*` 다시 (#24 뒤). 실제 web · Funnel 외부 주소는 확인함 (#47 · #48).
