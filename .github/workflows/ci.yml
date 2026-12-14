@@ -1,0 +1,158 @@
+# PR 마다 항상 도는 CI 묶음 — 바뀐 경로를 보고 서비스별 시험을 부르고, 결과를 ci-ok 하나로 모은다 (#95 CI 자동화 · 담당: 팀장)
+#
+#   구조에서의 위치: GitHub 가 PR 을 열거나 고칠 때 · main 에 push(병합)될 때 · 손으로(workflow_dispatch) 실행.
+#     changes → (조건부) backend.yml · frontend.yml · model-api.yml · compose.yml 을 workflow_call 로 부른다 → ci-ok 가 결과를 모은다.
+#     서비스 · 이미지 · 실제 DB 와는 관계없다. 무엇을 저장하지 않는다.
+#   왜 이렇게 하나: 서비스별 워크플로에 paths 필터를 두면 문서만 바꾼 PR 에서는 검사가 아예 생기지 않는다.
+#     그것을 브랜치 보호의 필수 검사로 걸면 그 PR 은 영원히 "기다리는 중(pending)" 으로 남는다.
+#     그래서 이 워크플로는 경로와 관계없이 항상 돌고, 필수 검사로는 마지막 job 'ci-ok' 하나만 건다 (api/deploy/README.md 「CI · 필수 검사 등록」).
+#   경로 판정: changes job 이 git diff 로 본다. 기준은 옛 paths 필터를 그대로 옮긴 것이다 — 공용 파일이 깨우는 워크플로도 예전과 같다.
+#       backend    api/services/backend/** · api/packages/score-core/** · api/shared/** · api/contracts/web-api.yaml · api/db/** · backend.yml
+#       frontend   api/services/frontend/** · api/packages/score-core/** · api/shared/** · frontend.yml
+#       model-api  api/services/model-api/** · api/shared/** · api/contracts/model-api.yaml · model-api.yml
+#       compose    api/compose.yaml · api/**/compose*.yaml · api/.env.example · api/deploy/*.env · compose.yml
+#     더한 것: 이 파일(ci.yml)이 바뀌거나 · 손으로 실행했거나 · 비교 기준을 못 구하면 넷 다 돈다 (판정이 틀려 검사를 빠뜨리는 쪽보다 낫다).
+#   pull_request 를 쓴다 (pull_request_target 아님): PR 의 코드를 실행하므로 쓰기 권한 · 비밀값을 주지 않는다.
+#   서비스별 시험의 내용(건너뛴 시험 0개 검사 등)은 각 파일에 그대로 있다. 여기서는 부르기와 모으기만 한다.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# 읽기만 한다. 부르는 워크플로도 이보다 넓은 권한을 가질 수 없다
+permissions:
+  contents: read
+
+# 같은 PR 에 연달아 푸시하면 앞 실행은 멈춘다. main 은 커밋마다 끝까지 돌린다
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    name: 바뀐 경로 판정
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.diff.outputs.backend }}
+      frontend: ${{ steps.diff.outputs.frontend }}
+      model-api: ${{ steps.diff.outputs.model-api }}
+      compose: ${{ steps.diff.outputs.compose }}
+    steps:
+      # actions/checkout v4.2.2 — 다른 워크플로와 같은 커밋으로 고정.
+      # PR 에서는 GitHub 가 만든 병합 커밋을 받는다. 첫째 부모가 그때의 base 이므로 깊이 2 면 비교할 수 있다
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: 바뀐 파일로 부를 워크플로 정하기
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          all=false
+          base=""
+          case "$EVENT" in
+            pull_request)
+              # 병합 커밋의 첫째 부모 = base 브랜치 끝. paths 필터가 PR 에서 보던 범위와 같다
+              # 병합 커밋이 아니면(merge ref 가 없어 head 커밋을 받음) HEAD^1 은 PR 의 직전 커밋이라 앞쪽 커밋의 변경을 놓친다 → 넷 다 돌린다 (#95 피클 검토)
+              if [ "$(git rev-list --parents -n1 HEAD | wc -w)" -ge 3 ]; then
+                base=$(git rev-parse HEAD^1 2>/dev/null) || all=true
+              else
+                all=true
+              fi ;;
+            push)
+              # push 전 main 끝과 비교한다. 새 브랜치(0000…)거나 받아 오지 못하면 넷 다 돌린다
+              if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
+                 && git fetch --no-tags --depth=1 origin "$BEFORE"; then
+                base="$BEFORE"
+              else
+                all=true
+              fi ;;
+            *)
+              all=true ;;
+          esac
+
+          # 이름 바꾸기는 지운 쪽 · 새 쪽 둘 다 보이게 --no-renames (paths 필터도 두 경로를 다 본다)
+          # grep -q 로 바로 끊으면 pipefail 에서 git 이 SIGPIPE(141)로 실패로 보일 수 있어, 출력을 받아 빈 값인지만 본다
+          changed() {
+            [ "$all" = true ] && return 0
+            [ -n "$(git -c core.quotepath=off diff --no-renames --name-only "$base" HEAD -- "$@")" ]
+          }
+
+          if [ "$all" = false ]; then
+            echo "비교 기준: $base → $(git rev-parse HEAD)"
+            # 로그용 앞 50줄. 파일이 많으면 head 가 먼저 닫아 git 이 SIGPIPE(141)로 끝나므로 실패로 치지 않는다 (#95 피클 검토)
+            git -c core.quotepath=off diff --no-renames --name-only "$base" HEAD | head -50 || true
+            # 이 파일이 바뀌면 묶음 자체를 시험하도록 넷 다 돌린다
+            changed '.github/workflows/ci.yml' && all=true
+          else
+            echo "비교 기준 없음 (이벤트: $EVENT) — 넷 다 돌린다"
+          fi
+
+          out() { if "$@"; then echo true; else echo false; fi; }
+          {
+            echo "backend=$(out changed ':(glob)api/services/backend/**' ':(glob)api/packages/score-core/**' ':(glob)api/shared/**' 'api/contracts/web-api.yaml' ':(glob)api/db/**' '.github/workflows/backend.yml')"
+            echo "frontend=$(out changed ':(glob)api/services/frontend/**' ':(glob)api/packages/score-core/**' ':(glob)api/shared/**' '.github/workflows/frontend.yml')"
+            echo "model-api=$(out changed ':(glob)api/services/model-api/**' ':(glob)api/shared/**' 'api/contracts/model-api.yaml' '.github/workflows/model-api.yml')"
+            echo "compose=$(out changed 'api/compose.yaml' ':(glob)api/**/compose*.yaml' 'api/.env.example' ':(glob)api/deploy/*.env' '.github/workflows/compose.yml')"
+          } | tee -a "$GITHUB_OUTPUT"
+
+  backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    uses: ./.github/workflows/backend.yml
+
+  frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    uses: ./.github/workflows/frontend.yml
+
+  model-api:
+    needs: changes
+    if: needs.changes.outputs.model-api == 'true'
+    uses: ./.github/workflows/model-api.yml
+
+  compose:
+    needs: changes
+    if: needs.changes.outputs.compose == 'true'
+    uses: ./.github/workflows/compose.yml
+
+  # 필수 검사로 거는 것은 이 job 하나다. 이름(ci-ok)을 바꾸면 브랜치 보호 설정도 같이 바꿔야 한다
+  ci-ok:
+    name: ci-ok
+    needs: [changes, backend, frontend, model-api, compose]
+    # 앞 job 이 실패 · 건너뜀이어도 항상 돌아 결과를 남긴다 — 그래야 필수 검사가 pending 으로 남지 않는다
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 결과 모으기 (success · skipped 만 통과 — failure · cancelled 나 그 밖의 값이면 실패)
+        env:
+          R_CHANGES: ${{ needs.changes.result }}
+          R_BACKEND: ${{ needs.backend.result }}
+          R_FRONTEND: ${{ needs.frontend.result }}
+          R_MODEL_API: ${{ needs.model-api.result }}
+          R_COMPOSE: ${{ needs.compose.result }}
+        run: |
+          bad=""
+          for pair in "changes=$R_CHANGES" "backend=$R_BACKEND" "frontend=$R_FRONTEND" "model-api=$R_MODEL_API" "compose=$R_COMPOSE"; do
+            name=${pair%%=*}
+            result=${pair#*=}
+            echo "$name: ${result:-(없음)}"
+            # 모르는 값(빈 값 포함)도 실패로 본다 — 판정이 빠져 통과로 새는 일이 없게
+            case "$result" in
+              success|skipped) ;;
+              *) bad="$bad $name" ;;
+            esac
+          done
+          if [ -n "$bad" ]; then
+            echo "::error::실패하거나 취소된 검사가 있습니다:$bad"
+            exit 1
+          fi
+          echo "모든 검사 통과 (skipped 는 이 PR 의 변경 경로와 관계없는 검사)"

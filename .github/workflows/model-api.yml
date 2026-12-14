@@ -1,6 +1,7 @@
 # model-api 를 PR 마다 시험한다 — lock 확인 · Ruff · pytest (#95 CI 자동화 · 담당: 예은)
 #
-#   구조에서의 위치: GitHub 가 PR 을 열거나 고칠 때 · main 에 병합될 때 실행. 서비스 · 이미지 · DB · 엔진 볼륨과는 관계없다.
+#   구조에서의 위치: ci.yml(필수 검사 ci-ok 의 묶음)이 PR · main 병합 때 경로를 보고 부른다 (workflow_call · #95).
+#     바뀐 폴더만: model-api · shared · contracts/model-api.yaml · 이 파일이 바뀌었을 때만 부른다. 서비스 · 이미지 · DB · 엔진 볼륨과는 관계없다.
 #   무엇을 보나:
 #     1) uv lock --check   pyproject.toml 과 uv.lock 이 어긋나지 않았는가
 #     2) uv sync --frozen  이미지(Dockerfile)와 같은 방식으로 의존성 설치. Python 3.11 · uv 판도 Dockerfile 과 같게 맞춘다
@@ -13,27 +14,14 @@
 #   pull_request 를 쓴다 (pull_request_target 아님): PR 의 코드를 실행하므로 쓰기 권한 · 비밀값을 주지 않는다.
 name: model-api 시험
 
+# ci.yml 이 바뀐 경로를 판정해 부를 때만 돈다 (#95). 판정 기준(옛 paths 필터)은 ci.yml 의 changes job 에 있다.
 on:
-  pull_request:
-    paths:
-      - 'api/services/model-api/**'
-      - 'api/shared/**'
-      - 'api/contracts/model-api.yaml'
-      - '.github/workflows/model-api.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'api/services/model-api/**'
-      - 'api/shared/**'
-      - 'api/contracts/model-api.yaml'
-      - '.github/workflows/model-api.yml'
+  workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  group: model-api-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# concurrency 는 부르는 쪽(ci.yml)이 PR · 커밋 단위로 건다 — 여기서 따로 걸면 묶음 실행과 엇갈린다 (#95)
 
 jobs:
   test:

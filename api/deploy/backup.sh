@@ -6,7 +6,8 @@
 #     → 백업 폴더(기본 D:\klassic-backup\<시각>\). 서비스 · 볼륨은 바꾸지 않는다 (읽기 전용).
 #   담는 것: db.sql.gz · storage.tar.gz · model-storage.tar.gz · MANIFEST.txt(해시 · 판본 · 행 수)
 #     -e 를 주면 엔진 볼륨도 담는다 (#141): engines.tar.gz · engines.sha256(파일 해시 목록) · engines.links(링크 목록).
-#     엔진은 약 6GB 라 기본으로는 담지 않는다. 엔진 볼륨은 프로젝트 밖 외부 볼륨이라 이름(-E, 기본 klassic_engines)으로 고른다.
+#     엔진은 약 2.5GB(#217 CPU 전용) 라 기본으로는 담지 않는다. 엔진 볼륨은 프로젝트 밖 외부 볼륨이라 이름(-E, 기본 klassic_engines_cpu)으로 고른다.
+#     옛 GPU 포함 볼륨(약 6GB)은 -E klassic_engines 로 고른다.
 #   담지 않는 것: api/.env 비밀값 · 음원(저장소에 있음)
 #   비밀번호는 컨테이너 안 환경변수로만 쓴다 — 명령줄 · 파일 이름 · 출력에 나오지 않는다.
 #   자동 실행은 하지 않는다. 사람이 필요한 때 실행한다 (deploy/README.md 「백업 · 복원」).
@@ -19,7 +20,7 @@ export MSYS_NO_PATHCONV=1   # Git Bash 가 컨테이너 안 경로(/from)를 Win
 PROJECT=klassic-api
 OUT_ROOT=/d/klassic-backup
 WITH_ENGINES=0
-ENGINES_VOL=klassic_engines
+ENGINES_VOL=klassic_engines_cpu   # #217 CPU 전용 설치가 기본 (compose.yaml 의 engines 기본 이름과 같게)
 while getopts 'p:o:eE:' opt; do
   case "$opt" in
     p) PROJECT=$OPTARG ;;

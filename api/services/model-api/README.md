@@ -49,7 +49,7 @@ Nginx 입구 `http://127.0.0.1:9743/demo/`에서 아리랑과 선율 악기 6종
 
 기본 `api/compose.yaml`과 `demo` 프로필은 `proto_type/` 소스·프로토타입 컨테이너·v0.1.1 런타임 이미지를 사용하지 않는다. 기본 실행에는 `deploy/compose.standin.yaml`을 추가하지 않는다. #142부터 선택적 `engine-selftest`도 재구성 model-api 이미지를 기본으로 사용한다. 검사 도구는 데모 기동 경로에 포함되지 않는다.
 
-필수 실행 자원은 별개다. `api/.env`의 DB·키 설정, Git LFS에서 받은 `api/shared/soundfonts`의 실제 SF2 파일, 설치된 homr·정간보·가중치가 있는 외부 엔진 볼륨(기본 `klassic_engines`)이 필요하다. 엔진 볼륨은 읽기 전용으로 재사용하며 기존 Python 절대 경로 때문에 `/opt/gugak-engines`를 유지한다. 현재 model-api 이미지는 엔진·가중치를 포함하지 않으므로 엔진이 없는 새 PC에 소스만 복사하면 바로 실행되는 배포물은 아니다. 새 환경에는 엔진 볼륨 준비·이관 절차가 별도로 필요하다.
+필수 실행 자원은 별개다. `api/.env`의 DB·키 설정, Git LFS에서 받은 `api/shared/soundfonts`의 실제 SF2 파일, 설치된 homr·정간보·가중치가 있는 외부 엔진 볼륨(기본 `klassic_engines_cpu`, #217 CPU 전용 설치)이 필요하다. 엔진 볼륨은 읽기 전용으로 재사용하며 기존 Python 절대 경로 때문에 `/opt/gugak-engines`를 유지한다. 현재 model-api 이미지는 엔진·가중치를 포함하지 않으므로 엔진이 없는 새 PC에 소스만 복사하면 바로 실행되는 배포물은 아니다. 새 환경에는 엔진 볼륨 준비·이관 절차가 별도로 필요하다.
 
 main `7df7745`에서 **api/만 추출한 별도 폴더**를 만들고 실제 SF2 파일을 그 api/shared에 복사했다. prototype 폴더가 없고 모든 호스트 bind mount가 api/ 내부이며, 활성 서비스에 과거 런타임 이미지가 없는지 확인했다. 이 사본에서 backend·frontend·model-api·demo를 별도 시험 태그로 빌드했다. 새 DB·파일 볼륨과 기존 읽기 전용 엔진 볼륨으로 DB·Nginx·model-api·demo를 기동해 health=ok, DB=ok, 모델 3종 준비를 확인했다. Nginx 경유 외부 키·실제 MP3 생성(741040B)과 브라우저 재생 시간 진행·오디오 오류 없음까지 통과했다. 운영의 라이선스 승인 대신 격리 DB에서만 정책을 모의하고 종료 시 복원했다.
 
@@ -355,7 +355,7 @@ Docker healthcheck는 `/health`의 `status=ok`·`db=ok`와 **실제 FluidSynth �
 | `DB_NAME` · `DB_USER` · `DB_PASSWORD` | 전체 Compose에서 필수, 실행 시 주입 |
 | `DB_CONNECT_ATTEMPTS` · `DB_RETRY_SECONDS` | 5회·2초, 소진 시 시작 실패 |
 | `SHARED_DIR` | `/app/shared` |
-| `ENGINES_DIR` · `ENGINES_VOLUME_NAME` | `/opt/gugak-engines` · `klassic_engines` (기존 venv 절대 경로 유지) |
+| `ENGINES_DIR` · `ENGINES_VOLUME_NAME` | `/opt/gugak-engines` · `klassic_engines_cpu` (#217 CPU 전용 설치, 옛 GPU 포함 설치는 `klassic_engines`. 기존 venv 절대 경로 유지) |
 | `SOUNDFONTS_DIR` | `/app/shared/soundfonts` |
 | `JEONGGANBO_DEVICE` | `cpu` (현재 검증 범위) |
 | `MODEL_LOAD_TIMEOUT_SECONDS` | 엔진별 120초, 최대 600초 |
@@ -499,7 +499,7 @@ $env:ENGINE_CHECK_IMAGE = 'klassic/model-api:issue142-check'
 
 | 설정 키 | 기본값 | 주의 |
 |---|---|---|
-| `ENGINES_VOLUME_NAME` | `klassic_engines` | Docker에서 확인한 실제 설치 완료 볼륨명. 없는 볼륨은 자동 생성하지 않음 |
+| `ENGINES_VOLUME_NAME` | `klassic_engines_cpu` (#217) | Docker에서 확인한 실제 설치 완료 볼륨명. 없는 볼륨은 자동 생성하지 않음. 옛 GPU 포함 설치는 `klassic_engines` |
 | `ENGINES_DIR` | `/opt/gugak-engines` | 엔진 가상환경의 절대 경로와 Python 심볼릭 링크 때문에 기존 볼륨 재사용 시 유지 |
 | `ENGINE_CHECK_IMAGE` | 비어 있으면 `MODEL_API_IMAGE`, 그마저 없으면 `klassic/model-api:0.2.3` | 로컬에 빌드한 재구성 Linux/amd64 이미지. 명시한 검사 이미지가 있으면 우선 사용 |
 
@@ -677,6 +677,8 @@ Audiveris 근거: [5.11.0 공식 릴리스](https://github.com/Audiveris/audiver
 6. 통과한 환경에서 설치 폴더와 최종 이미지 크기를 다시 측정해 절감량을 보고한다.
 
 [PyTorch 공식 이전 버전 안내](https://docs.pytorch.org/get-started/previous-versions/)에 해당 버전의 CPU 설치 방식이 있으며, 공식 [torch CPU 목록](https://download.pytorch.org/whl/cpu/torch/)과 [torchvision CPU 목록](https://download.pytorch.org/whl/cpu/torchvision/)에서 Python 3.8/Linux x86_64 wheel을 확인했다. **CPU 전용 전환 가능 후보를 확인한 것이며 이번 조사에서 교체·성능 비교를 수행한 것은 아니다.**
+
+> #217 (2026-12-09) 로 1~5 를 설치기 고정 목록에 반영해 기본값이 됐다. 결과는 `api/deploy/README.md` 「정간보 엔진 CPU 전용 기본값 (#217)」.
 
 #### 엔진 포함 이미지: 후속 구현 조건
 

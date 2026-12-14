@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# CPU 전용 엔진 볼륨 만들기 — 정간보 환경에서 GPU 패키지를 빼 용량을 줄인다 (#25 · #96 후보, 시험용)
+# CPU 전용 엔진 볼륨 만들기 — 정간보 환경에서 GPU 패키지를 빼 용량을 줄인다 (#25 · #96 후보로 시작, #217 이후 이전용)
 #
+#   #217 이후 용도: 기존 GPU 포함 설치(klassic_engines)를 CPU 전용 볼륨으로 옮길 때만 쓴다.
+#     새 설치는 #138 설치기를 쓴다 — 설치기 고정 목록이 CPU 전용이 됐다.
 #   구조에서의 위치: 운영자가 서버 PC 에서 설치 이미지로 한 번 실행한다 → 새 볼륨을 만든다.
 #     model-api 는 ENGINES_VOLUME_NAME 으로 그 볼륨을 읽기 전용으로 붙인다. 코드 · DB 는 바꾸지 않는다.
 #   읽는 것: 기존 klassic_engines(/src, 읽기 전용) · 내려받는 것: 공식 PyTorch CPU 빌드 2개와 고정 목록의 패키지.
 #   저장하는 것: 대상 볼륨(/opt/gugak-engines)의 homr · Python 3.8 · 정간보 환경.
-#   한계: 기존 볼륨에서 복사하므로 빈 PC 에서는 돌지 않고, 패키지 해시는 아직 고정하지 않았다.
-#   실행 방법 · 시험 결과: deploy/README.md 「CPU 전용 엔진 볼륨 시험」
+#   실행 이미지: klassic/engines-installer:0.2.3 + --entrypoint bash (이미지 ENTRYPOINT 가 install_all.sh 라서)
+#   한계: 기존 볼륨에서 복사하므로 빈 PC 에서는 돌지 않고, 이 스크립트는 패키지 해시를 검사하지 않는다 (설치기는 검사한다).
+#   실행 방법 · 시험 결과: deploy/README.md 「CPU 전용 엔진 볼륨 시험」 · 「정간보 엔진 CPU 전용 기본값 (#217)」
 set -euo pipefail
 
 D=/opt/gugak-engines

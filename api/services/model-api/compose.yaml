@@ -144,7 +144,7 @@ services:
     # #138 설치 때만 쓰는 일회성 도구. DB·서버 키를 전달하지 않고 engines만 쓴다.
     profiles: [tools]
     platform: linux/amd64
-    image: ${ENGINES_INSTALLER_IMAGE:-klassic/engines-installer:0.2.2}
+    image: ${ENGINES_INSTALLER_IMAGE:-klassic/engines-installer:0.2.3}
     build:
       context: ./installer
     init: true
@@ -209,5 +209,6 @@ volumes:
   model-storage:
   engines:
     # 새 빈 볼륨을 자동 생성하지 않는다. 기존 설치 결과만 읽는다.
+    # #217 기본은 CPU 전용 설치(klassic_engines_cpu, 약 2.5GB). GPU 포함 옛 설치로 되돌리려면 ENGINES_VOLUME_NAME=klassic_engines
     external: true
-    name: ${ENGINES_VOLUME_NAME:-klassic_engines}
+    name: ${ENGINES_VOLUME_NAME:-klassic_engines_cpu}

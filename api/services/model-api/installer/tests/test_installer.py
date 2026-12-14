@@ -123,5 +123,36 @@ class InstallerTest(unittest.TestCase):
                 state.validate('homr', self.root)
 
 
+class CpuLockTest(unittest.TestCase):
+    """#217 정간보 고정 목록이 CPU 전용인지 — 이미지 안의 실제 목록을 읽는다."""
+    LOCK = Path('/locks/jeongganbo/requirements.lock.txt')
+
+    def lines(self):
+        return [line for line in self.LOCK.read_text().splitlines() if line and not line.startswith('#')]
+
+    def requirements(self):
+        return [line for line in self.lines() if not line[0].isspace()]
+
+    def test_no_gpu_packages(self):
+        names = [line.split('==')[0].split(' @ ')[0].strip().lower() for line in self.requirements()]
+        self.assertEqual([n for n in names if n.startswith('nvidia-') or n == 'triton'], [])
+
+    def test_torch_is_official_cpu_wheel_with_hash(self):
+        lines = self.lines()
+        for package, wheel in [('torch', 'torch-2.0.1%2Bcpu-cp38'), ('torchvision', 'torchvision-0.15.2%2Bcpu-cp38')]:
+            i = next(i for i, line in enumerate(lines) if line.startswith(package + ' @ '))
+            self.assertIn('https://download.pytorch.org/whl/cpu/' + wheel, lines[i])
+            self.assertRegex(lines[i + 1], r'^\s+--hash=sha256:[0-9a-f]{64}$')
+
+    def test_every_requirement_has_hash(self):
+        lines = self.lines()
+        for i, line in enumerate(lines):
+            if not line[0].isspace():
+                self.assertTrue(i + 1 < len(lines) and '--hash=sha256:' in lines[i + 1], line)
+
+    def test_variant_is_recorded(self):
+        self.assertEqual(json.loads(Path('/locks/sources.json').read_text())['jeongganbo']['variant'], 'cpu')
+
+
 if __name__ == '__main__':
     unittest.main()

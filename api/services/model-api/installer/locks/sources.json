@@ -4,6 +4,7 @@
     "repository": "https://github.com/MALerLab/jeongganbo-omr.git",
     "commit": "e95045fce5ab151fc4b87d5be86c4ac5f7621f4c",
     "python": "3.8.20",
+    "variant": "cpu",
     "version": "jeongganbo-omr@e95045f+ckpt-v1.0.0",
     "checkpoint_url": "https://github.com/MALerLab/jeongganbo-omr/releases/download/v1.0.0/checkpoints.tar.gz",
     "checkpoint_sha256": "f0e0d44a7ad54b7389b02f871e825d3ae439c5dda1a8f189916c727795a251bb",
