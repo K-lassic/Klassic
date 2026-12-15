@@ -151,7 +151,7 @@ describe.skipIf(!HAS_DB)('PDF 검사 위임 (#28 model-api)', () => {
   });
 
   // #168 상한(max_pages)만큼은 검사뿐 아니라 저장까지 된다 — DB CHECK 제약이 10 에 묶여 11쪽부터 500 이 났던 것
-  it('규칙의 max_pages 만큼(PDF 30쪽 · 사진 30장) 접수까지 되고, model-api 가 쓰는 쪽 행도 그 번호까지 들어간다', async () => {
+  it('규칙의 max_pages 만큼(PDF 20쪽 · 사진 20장, #234) 접수까지 되고, model-api 가 쓰는 쪽 행도 그 번호까지 들어간다', async () => {
     const { shared } = await import('../../src/config/shared.js');
     const max = shared().uploadRules.max_pages!;
     fake.on('post', '/v1/internal/upload-check', (_q, s) => { s.json({ ok: true, kind: 'pdf', short_edge_px: 2126, pdf_page_count: max, page_count: max, pages: [] }); });

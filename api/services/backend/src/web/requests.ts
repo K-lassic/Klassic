@@ -32,7 +32,7 @@ import { logger } from '../lib/logger.js';
 
 function limits() {
   const r = shared().uploadRules;
-  return { maxPages: r.max_pages ?? 30, maxBytes: Math.max(...r.user_upload_kinds.map((k) => r.kinds[k].max_bytes)) };
+  return { maxPages: r.max_pages ?? 20, maxBytes: Math.max(...r.user_upload_kinds.map((k) => r.kinds[k].max_bytes)) };
 }
 
 let upload: multer.Multer | null = null;
