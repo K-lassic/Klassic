@@ -29,6 +29,7 @@ DB · Nginx 경로 나누기(`nginx/`) · 외부 공개 · 운영 설정.
 | 실제 접속 주소 — `X-Forwarded-For` 를 믿을 대역에서만 받고 하나만 넘김 (앞에 가짜 주소를 붙여도 무시) · `X-Forwarded-Proto: https` 전달 | ✅ |
 | 25MB 업로드 통과 · 215MB 는 413 `UPLOAD_TOO_LARGE` JSON (상한 210m) · Nginx 메모리 5.6MB(업로드를 쌓아 두지 않음) | ✅ |
 | (2026-12-09, #94 후속 PR #229) 상한을 610m(30쪽 × 20MiB + 여유)으로 올린 뒤: 300MiB 는 Nginx 를 지나 web 까지 감(시험에 web 이 없어 502 `WEB_UNAVAILABLE`, 옛 210m 에서는 413) · 620MiB 는 413 | ✅ |
+| (2026-12-15, #234) 상한을 20장 · 410m 으로 정함. 임시 compose 프로젝트(실서비스 DB · 볼륨과 분리)에서 20MiB 사진 20장(414,692,442바이트): 접수 202(14.5초) → model-api 200(651초) → 완료 686초 · `trust` · 대체 악보 없음 · OOM · 재시작 0. memory.peak 는 web 1GiB · model-api 4GiB 로 한도와 같아(캐시 포함) 실제 사용량은 따로 잴 것. 이전 운영판(model-api 210MiB)은 30장에서 model-api 413 → 접수 뒤 인식 실패 | ✅ |
 | web 을 끄면 `/api/*` 만 502, `/api/v1/*` 는 그대로 | ✅ |
 
 남은 확인: 실제 model-api 로 `/api/v1/*` 다시 (#24 뒤). 실제 web · Funnel 외부 주소는 확인함 (#47 · #48).

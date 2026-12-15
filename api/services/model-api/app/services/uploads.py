@@ -5,7 +5,7 @@
 
 2026-09-29(사진·PDF 입력): 사용자 업로드 창구는 USER_UPLOAD 로 부른다. 원본(data)은 PDF 그대로 저장한다.
 2026-09-29(여러 쪽 — 황송해 결정): 한 요청 = 악보 한 곡 — PDF 한 개(모든 쪽을 PNG 로) 또는 사진 여러 장(올린 순서),
-최대 30쪽(upload-rules.json max_pages). 검사가 돌려준 쪽 목록(pages)을 쪽마다 인식한다(services/recognize.py). 일부 쪽을 못 읽으면
+최대 20쪽(upload-rules.json max_pages, #234). 검사가 돌려준 쪽 목록(pages)을 쪽마다 인식한다(services/recognize.py). 일부 쪽을 못 읽으면
 안내 PAGES_PARTIAL "N쪽 중 M쪽 변환했어요 (못 읽은 쪽: 3·7쪽)"(pages_notice). 'PDF 첫 쪽만' 안내는 더 내지 않는다.
 """
 
@@ -84,7 +84,7 @@ def page_inputs(checked: CheckedUpload, paths: list[Path]) -> list:
 
 def max_files_for(rules: dict) -> int:
     """사용자 업로드에서 받는 파일 수 상한 — 앱이 읽은 upload-rules.json 의 max_pages."""
-    return int(rules.get("max_pages", 30))
+    return int(rules.get("max_pages", 20))
 
 
 def page_rows_notice(rows: list[dict]) -> dict | None:
@@ -97,7 +97,7 @@ def page_rows_notice(rows: list[dict]) -> dict | None:
 
 async def read_files(files: list[UploadFile] | None, *, max_bytes=20 * 1024 * 1024, max_files: int) -> list[tuple[str, bytes]]:
     # (2026-11-04 황송해 #168) 사용자 업로드는 부르는 쪽이 upload-rules.json max_pages 를 넘긴다(max_files_for) — 10 으로 박아 두면 11장째에서 막혔다
-    # (#211) max_files 에 기본값을 두지 않는다 — 부르는 쪽이 빠뜨리면 조용히 30 이 되던 것을 막는다
+    # (#211) max_files 에 기본값을 두지 않는다 — 부르는 쪽이 빠뜨리면 조용히 기본값이 되던 것을 막는다
     if len(files or []) > max_files:
         raise ApiError("UPLOAD_TOO_MANY_FILES", details={"max_files": max_files})
     out = []
