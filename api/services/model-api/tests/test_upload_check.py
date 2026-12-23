@@ -96,15 +96,16 @@ def test_many_photos_keep_input_order_and_report_failed_page():
     assert [(p.page_no, p.file_no, p.short_edge_px) for p in verdict.pages] == [(1, 1, 700), (2, 2, 800)]
     failed = check([files[0], ("small.png", png(250))])
     assert failed.code == "UPLOAD_RESOLUTION_TOO_LOW" and failed.details["page"] == 2
-    assert check([files[0]] * 30).ok
-    assert check([files[0]] * 31).code == "UPLOAD_TOO_MANY_PAGES"
+    # #234 상한 20장 — 20장은 받고 21장은 반려
+    assert check([files[0]] * 20).ok
+    assert check([files[0]] * 21).code == "UPLOAD_TOO_MANY_PAGES"
 
 
 def test_pdf_page_count_and_mixed_input():
-    ten, thirty, over = pdf(10), pdf(30), pdf(31)
-    assert check([("ten.pdf", ten)]).ok and check([("thirty.pdf", thirty)]).ok
+    ten, twenty, over = pdf(10), pdf(20), pdf(21)  # #234 상한 20쪽
+    assert check([("ten.pdf", ten)]).ok and check([("twenty.pdf", twenty)]).ok
     too_many = check([("over.pdf", over)])
-    assert too_many.code == "UPLOAD_TOO_MANY_PAGES" and too_many.details["pdf_page_count"] == 31
+    assert too_many.code == "UPLOAD_TOO_MANY_PAGES" and too_many.details["pdf_page_count"] == 21
     assert check([("a.pdf", ten), ("b.pdf", ten)]).code == "UPLOAD_TOO_MANY_FILES"
     assert check([("a.pdf", ten), ("a.png", png(700))]).code == "UPLOAD_TOO_MANY_FILES"
 

@@ -25,7 +25,8 @@ class Config:
     file_token_secret: bytes = field(default_factory=lambda: secrets.token_bytes(32), repr=False)
     busy_retry_after_s: int = 5
     upload_read_timeout_s: float = 300
-    max_body_bytes: int = 210 * 1024 * 1024
+    # #234: Nginx client_max_body_size 410m 과 같은 기준(사진 20장 × 20MiB + 10MiB 여유). 웹 작업자가 모든 쪽을 한 요청으로 보낸다
+    max_body_bytes: int = 410 * 1024 * 1024
     recognition_timeout_max_s: int = 180
     purge_interval_s: float = 600
     orphan_retention_h: int = 24
@@ -57,7 +58,7 @@ def load_config() -> Config:
         file_token_secret=(os.environ.get("FILE_TOKEN_SECRET") or "").encode() or secrets.token_bytes(32),
         busy_retry_after_s=int(os.environ.get("BUSY_RETRY_AFTER_SECONDS", "5")),
         upload_read_timeout_s=float(os.environ.get("UPLOAD_READ_TIMEOUT_SECONDS", "300")),
-        max_body_bytes=int(os.environ.get("MAX_REQUEST_BODY_BYTES", str(210 * 1024 * 1024))),
+        max_body_bytes=int(os.environ.get("MAX_REQUEST_BODY_BYTES", str(410 * 1024 * 1024))),
         recognition_timeout_max_s=int(os.environ.get("RECOGNITION_TIMEOUT_MAX_SECONDS", "180")),
         purge_interval_s=float(os.environ.get("PURGE_INTERVAL_SECONDS", "600")),
         orphan_retention_h=int(os.environ.get("ORPHAN_RETENTION_HOURS", "24")),
@@ -80,7 +81,7 @@ def load_config() -> Config:
     if not 1 <= cfg.file_token_ttl_s <= 3600 or len(cfg.file_token_secret) < 32:
         raise ValueError("파일 서명 유효기간은 1~3600초, 서명 비밀값은 32바이트 이상이어야 합니다")
     if not (1 <= cfg.busy_retry_after_s <= 60 and 1 <= cfg.upload_read_timeout_s <= 600
-            and 1024 <= cfg.max_body_bytes <= 210 * 1024 * 1024 and 1 <= cfg.recognition_timeout_max_s <= 600
+            and 1024 <= cfg.max_body_bytes <= 410 * 1024 * 1024 and 1 <= cfg.recognition_timeout_max_s <= 600
             and 1 <= cfg.purge_interval_s <= 86400 and 1 <= cfg.orphan_retention_h <= 168):
         raise ValueError("공개 API 제한·정리 주기 설정 범위를 확인하십시오")
     return cfg
