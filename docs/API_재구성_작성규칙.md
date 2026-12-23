@@ -55,7 +55,7 @@
 
 ### 1-6. 서버 수신 주소 (M3-B, M5-E)
 - 컨테이너 안 서버는 `--host 0.0.0.0` 으로 띄운다. `127.0.0.1` 로 띄우면 컨테이너 밖에서 접속되지 않는다(연결 거부의 대표 원인).
-- **[프로젝트 적용]** 기존 `ops/gateway.mjs` 는 web·model-api 를 `127.0.0.1` 로 고정 호출해서, 현재는 `network_mode: service:web` 로 우회 중이다. 재구성 시에는 **호출 대상 주소를 환경변수로 빼고, 서비스 이름(예: `http://model-api:8000`)으로 호출**하도록 바꾸는 것을 목표로 한다. (원칙 5)
+- **[프로젝트 적용]** v0.1.1 의 `ops/gateway.mjs` 는 web·model-api 를 `127.0.0.1` 로 고정 호출해 `network_mode: service:web` 로 우회했다. 재구성 서비스(`api/`)는 **호출 대상 주소를 환경변수로 빼고, 서비스 이름으로 호출**한다 (예: `MODEL_API_URL=http://model-api:9543`). (원칙 5)
 
 ---
 
@@ -122,7 +122,7 @@
 ### 4-1. 공개/내부 분리 (M7-A, M9-C)
 - 사용자가 닿는 서비스만 포트를 공개한다. DB 는 호스트 포트를 열지 않고 내부 네트워크에만 둔다.
 - 네트워크는 용도별로 나눈다. 예: `frontend`(공개) · `backend`(내부)
-- **[프로젝트 적용]** 현재처럼 외부 포트는 `127.0.0.1` 에만 바인딩하는 방식을 유지한다 (9503 서비스 입구, 26101 관리자).
+- **[프로젝트 적용]** 호스트 포트는 `127.0.0.1` 에만 바인딩한다 (9603 서비스 입구, 26201 관리자).
 
 ### 4-2. 시작 순서보다 준비 상태 (M7-B)
 - `depends_on` 만으로는 "컨테이너 시작 순서"만 보장된다. DB 처럼 초기화가 필요한 서비스는 `healthcheck` 를 정의하고 `condition: service_healthy` 로 기다린다.
@@ -138,8 +138,9 @@
 ### 4-4. 환경별 파일 분리 (M7-C)
 - 공통(`compose.yaml`) + 개발(`compose.override.yaml`, 자동 병합) + 운영(`compose.prod.yaml`, `-f` 로 명시) 3층 구조.
 - 개발: 소스 바인드 마운트, 상세 로그 / 운영: 이미지에 굽기, 고정 태그, `restart: unless-stopped`
-- 병합 결과는 반드시 `docker compose ... config` 로 확인한다.
-- **[확정]** 재구성 서비스(`api/`)는 강의 표기대로 `compose.yaml` 을 쓴다. 서비스 정의는 각 서비스 폴더의 `compose.yaml` 에 두고, `api/compose.yaml` 은 `include` 만 한다. 기준판 `proto_type/` 은 기존 `docker-compose.yml` 을 그대로 둔다.
+- 병합 결과는 반드시 `docker compose ... config --no-interpolate` 로 확인한다. `.env` 값을 펼치지 않아 비밀값이 출력에 나오지 않는다.
+- 빠진 필수 값(`${키:?}`)은 `docker compose ... config -q` 로 따로 검사한다. `--no-interpolate` 는 이 검사를 건너뛴다. `-q` 도 `:?` 가 없는 `${키}` 는 경고만 하고 통과한다.
+- **[확정]** 재구성 서비스(`api/`)는 강의 표기대로 `compose.yaml` 을 쓴다. 서비스 정의는 각 서비스 폴더의 `compose.yaml` 에 두고, `api/compose.yaml` 은 `include` 만 한다. 기준판 v0.1.1 의 `proto_type/docker-compose.yml` 은 태그 `v0.1.1` 에만 있다 (#145).
 
 ### 4-5. 값의 세 문법 구분 (M7-D)
 - `.env` + `${VAR}` = 파일 안 문자 **치환**
@@ -213,7 +214,7 @@
 | `address already in use` | 호스트 포트 충돌 | `docker ps` 의 PORTS |
 
 ### 6-4. 진단 순서
-`docker compose config`(설정) → `ps`(상태·헬스) → `logs -f <서비스>`(로그) → `exec <서비스> sh`(내부)
+`docker compose config -q`(빠진 필수 값 검사) → `docker compose config --no-interpolate`(설정, `.env` 값을 펼치지 않음) → `ps`(상태·헬스) → `logs -f <서비스>`(로그) → `exec <서비스> sh`(내부)
 
 ---
 
