@@ -126,3 +126,6 @@ $RECYCLE.BIN/
 !/docs/API_업데이트_후보.md
 /참고자료/
 /export-*.json
+# Claude Code 개인 설정 — 팀 공통 규칙은 CLAUDE.md 에만 둔다
+CLAUDE.local.md
+.claude/settings.local.json

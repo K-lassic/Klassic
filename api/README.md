@@ -78,5 +78,6 @@ deploy/nginx/admin/admin.conf          팀장 — 관리자 server: /admin/* →
 
 ```bash
 cd api
-docker compose config
+docker compose config --no-interpolate   # 병합 결과 보기 (.env 값을 펼치지 않는다)
+docker compose config -q                 # 빠진 필수 값 검사
 ```
